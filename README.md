@@ -16,9 +16,10 @@
 | :---: | :---: |
 | ![男宝首页](docs/screenshots/01_home_boy.png) | ![女宝首页](docs/screenshots/02_home_girl.png) |
 
-### 2. 影音中心：音乐播放器（扫码推歌 / 小智点歌）+ TF 储存卡
+### 2. 影音中心：音乐源（热门 / 发现 / 推荐）+ TF 储存卡
 > 首页 6 大入口之一是「影音 · 音乐 · 储存卡」：
-> - **音乐**卡进入本地音乐播放器（歌单、LRC 歌词、黑胶/频谱/声波/纯享歌词 4 种可视化、助眠白噪音）。歌单页右上角「扫码推歌」出二维码，手机扫码即可**上传 MP3** 或**推送 http 直链**；小智也能用语音直接点歌（见下文「小智语音点歌」）。
+> - **音乐**卡进入播放器，三个页签 **热门 / 发现 / 推荐** 的内容都从「音乐源」读取：热门=热歌榜、发现=本地歌单与搜索、推荐=飙升榜（右上「助眠」进入白噪音面板）。列表底部是迷你播放条（上一首 / 播放暂停 / 下一首 / 音量 / 动效），点歌名区进全屏歌词可视化。
+> - **音乐源**（右上「音乐源」出二维码）：手机扫码打开 `http://<设备IP>:9002/music`，填 **桥地址** + **LX 音源脚本链接**（如 `https://lx-ms.pages.dev/src/allinone/latest.js`），设备把音源交给电脑/NAS 上的 `tools/music_hub.mjs` 执行取链，再把音频流回传设备缓冲播放；小智也能语音点歌。
 > - **储存卡**卡直接打开 TF 卡文件管理（浏览 / 打开 / 删除，音乐、绘本、图片、视频同一入口）。
 > - 原宠物养成模块（喂食 / 洗澡 / 装扮 / 等级 / 悬浮宠物）已整体移除。
 
@@ -26,9 +27,13 @@
 | :---: | :---: |
 | ![影音中心男宝](docs/screenshots/23_av_boy.png) | ![影音中心女宝](docs/screenshots/24_av_girl.png) |
 
-| 音乐歌单（含「扫码推歌」入口） | 扫码推歌二维码（手机上传 / 直链推送） |
+| 热门（音乐源热歌榜 + 迷你播放条） | 推荐（飙升榜，右上「助眠」切白噪音） |
 | :---: | :---: |
-| ![音乐歌单](docs/screenshots/25_music_list_boy.png) | ![扫码推歌](docs/screenshots/26_music_qr_boy.png) |
+| ![热门](docs/screenshots/25_music_hot_boy.png) | ![推荐](docs/screenshots/26_music_recommend_boy.png) |
+
+| 发现（本地歌单） | 音乐源二维码（手机填桥地址 + 音源链接） |
+| :---: | :---: |
+| ![发现](docs/screenshots/27_music_discover_boy.png) | ![音乐源](docs/screenshots/28_music_source_qr.png) |
 
 ### 3. 全能学习乐园（识字 / 凑十法数学 / 古诗接龙 / 绘本 / 英语 / 学习报告）
 | 4×2 八大入口学习乐园 + 今日打卡 | 趣味识字（120 核心汉字米字格 + 听音选字） |
@@ -73,25 +78,48 @@
 - **自定义唤醒词（免重编 `sair`）**：扩展 uClibc 桥接工具 `mp_cli`，直接通过原厂 `libapconfig.so` 的 `get_config` / `set_config(key, val, len)` + `sync_config()` 持久化写入 `MAIN_WAKE_WORD` 与 `MAIN_WAKE_THRESH`；内置 8 个高识别率固定萌名（智伴智伴 / 你好小智 / 小智小智 / 你好胖墩 / 你好豆豆 / 你好乐乐 / 你好宝宝 / 你好糖糖）与三档灵敏度（儿童 `0.16` / 标准 `0.22` / 防误唤醒 `0.30`），点击右上「重启生效」安全整机重启生效，杜绝热杀进程导致的死锁。
 - **手机扫码学习工作台**：内置纯 C 标准 ISO/IEC 18004 二维码生成器（`qr_mini.c`），「设置 → 手机直连」直接扫码打开 `http://<设备IP>:9002` 专属「智伴宝宝学习工作台」（零外链纯局域网秒开，支持查看今日/累计学习打卡、切换男/女宝皮肤、设置防沉迷上限、重置今日局数及给宝宝上传 MP3 儿歌）。
 
-### 4. 影音 · 扫码推歌与小智语音点歌
-- **扫码推歌（设备端零 App）**：音乐播放器 →「歌曲列表」→ 右上「扫码推歌」弹出真二维码，手机扫码打开 `http://<设备IP>:9002/music` 推送页：① 直接选手机里的 MP3 上传（走 `/api/upload?kind=music`，落到 `/mnt/udisk/music`）；② 粘贴 `http://` 音乐直链，设备自己流式下载到本地（`http_download_file`，≤32MB）；上传/下载完成后歌单自动刷新，可立即点播。
-- **小智语音点歌**：小智（xiaozhi.me 智能体）只能调用 MCP 接入点里的工具，设备又在家庭局域网内，所以仓库提供现成的 MCP 桥 `zhiban-ui/tools/mcp_music_bridge.py`（纯标准库，跑在 NAS/电脑上）：
+### 4. 影音 · 音乐源（热门 / 发现 / 推荐）与小智语音点歌
+- **为什么需要桥**：LX 音源是 JS 脚本（例如 `https://lx-ms.pages.dev/src/allinone/latest.js`），音箱是纯 C 程序跑不了 JS，所以由电脑/NAS 上的 `zhiban-ui/tools/music_hub.mjs` 执行音源取链、抓榜单、把音频流转回设备。设备只做三件事：拿列表、下载、本地播放。
+
+  ```bash
+  # 电脑/NAS 上（Node 18+），可选先指定音源
+  node zhiban-ui/tools/music_hub.mjs --port 8766
+  # 或带音源启动：
+  node zhiban-ui/tools/music_hub.mjs --port 8766 --source https://lx-ms.pages.dev/src/allinone/latest.js
+  ```
+
+- **设备端配置**：影音 → 音乐 → 右上「音乐源」→ 手机扫码打开 `http://<设备IP>:9002/music`，填 ① 桥地址 `http://<电脑局域网IP>:8766` ② 音源脚本链接，点「保存并加载」；页面下半部分能直接预览 热门 / 发现 / 推荐 三个榜单并点播。
+- **屏幕上的三页**：热门 = 音乐源热歌榜；发现 = 本地歌单（上传/推送的 MP3 都在这）；推荐 = 飙升榜，右上「助眠」进白噪音面板。点任意一首 → 设备经桥下载到 `/mnt/udisk/music/hub_<id>.mp3` → 自动进全屏播放（黑胶 / 频谱 / 声波 / 纯享歌词），点屏幕退回列表。
+- **桥的接口**：
+
+  | 接口 | 作用 |
+  | --- | --- |
+  | `GET /health`、`GET /api/status` | 健康检查 / 桥与音源状态（平台列表、错误信息） |
+  | `POST /api/source` `{"url":"..."}` | 下载并热加载音源脚本（也支持 `{"code":"..."}` 直接贴脚本） |
+  | `GET /api/list?board=hot\|discover\|recommend` | 榜单列表（标题/歌手/key） |
+  | `GET /api/search?q=关键词` | 搜索 |
+  | `GET /api/resolve?source=wy&key=<id>` | 只返回可播放直链 JSON |
+  | `GET /api/stream?source=wy&key=<id>` | 取链 + 下载 + 回传音频流（设备下载用） |
+
+- **设备侧接口（局域网可直调）**：
+
+  | 接口 | 作用 |
+  | --- | --- |
+  | `GET /api/music/source` / `POST /api/music/source` `{"hub":"...","src":"..."}` | 读取 / 保存音乐源与桥地址（保存时会同步通知桥加载音源） |
+  | `GET /api/music/board?board=hot\|discover\|recommend` | 榜单 JSON（桥离线时回落到本地缓存） |
+  | `POST /api/music/playboard` `{"board":"hot","idx":0}` | 榜单点播（缓冲后自动播放） |
+  | `GET /api/music/status` / `GET /api/music/list` | 当前是否在播 / 本地歌单 |
+  | `POST /api/music/play` `{"q":"歌名"}` 或 `{"idx":0}` | 本地歌名模糊点播 / 按序号播放 |
+  | `POST /api/music/control` `{"action":"pause\|play\|toggle\|next\|prev\|stop"}` | 播放控制 |
+  | `POST /api/music/push` `{"url":"http://.../a.mp3"}` | 直链下载入库（≤32MB，兜底用） |
+
+- **小智语音点歌**：桥 `zhiban-ui/tools/mcp_music_bridge.py`（纯标准库）提供 `play_music` / `list_music` / `music_control` 三个 MCP 工具：
 
   ```bash
   python3 mcp_music_bridge.py --device 192.168.1.23 --port 8765
   ```
 
-  把它暴露到公网（反代/内网穿透）后填入小智控制台「配置智能体角色 → MCP 设置」，语音说「小智，放一首小星星」即可点歌；桥内置 `play_music` / `list_music` / `music_control` 三个工具，播放时设备会自动切到音乐播放页。
-- **设备侧接口（局域网可直调，也可被 xwebd 插件 / 自动化脚本复用）**：
-
-  | 接口 | 作用 |
-  | --- | --- |
-  | `GET /api/music/status` | 当前是否在播、歌名、总首数 |
-  | `GET /api/music/list` | 歌单 JSON |
-  | `POST /api/music/play` `{"q":"歌名"}` 或 `{"idx":0}` | 按歌名模糊点播 / 按序号播放，并切屏到播放器 |
-  | `POST /api/music/control` `{"action":"pause\|play\|toggle\|next\|prev\|stop"}` | 播放控制 |
-  | `POST /api/music/push` `{"url":"http://.../a.mp3"}` | 直链下载入库 |
-
+  暴露到公网后填入小智控制台「配置智能体角色 → MCP 设置」，说「小智，放一首小星星」即可。
 - **本地命令通道（无网也能用）**：`/tmp/zb_ui_cmd.json` 每 300ms 被主循环消费一次，`{"cmd":"music_play","q":"小星星"}`、`{"cmd":"music_control","q":"next"}`、`{"cmd":"music_tab","tab":1}`、`{"cmd":"screen","to":"files"}`；语音会话进行中点歌会自动排队，等这轮对话说完再开始播，避免抢音频。
 
 ---
@@ -120,7 +148,7 @@
    - 点首页 **「设置 → 无线网络」** 连上家中 **2.4G Wi-Fi**（芯片 `RTL8189FS` 仅支持 2.4G）；
    - 喊「智伴智伴」获取 6 位激活码并在 `xiaozhi.me` 控制台绑定，即可开启 AI 语音对话；
    - 点 **「设置 → 手机直连」** 扫码即可进入手机端宝宝学习工作台！
-   - 点 **「影音 → 音乐」** 进播放器，歌单页右上「扫码推歌」手机扫码传歌；想让小智语音点歌，按上文「影音 · 扫码推歌与小智语音点歌」搭一个 MCP 桥即可。
+   - 点 **「影音 → 音乐」**：三个页签 热门 / 发现 / 推荐 的内容来自「音乐源」。先在电脑/NAS 上 `node zhiban-ui/tools/music_hub.mjs --port 8766`，再点右上「音乐源」扫码，填桥地址与音源链接即可；想让小智语音点歌，再按上文搭一个 MCP 桥。
 
 ---
 
@@ -128,7 +156,7 @@
 
 | 目录 | 说明 |
 | --- | --- |
-| `zhiban-ui/` | KidsOS 桌面 C 源码（`src/`、`mp_cli/`、`third_party/`、`tools/` 含 800×480 预览渲染与小智点歌 MCP 桥 `mcp_music_bridge.py`） |
+| `zhiban-ui/` | KidsOS 桌面 C 源码（`src/`、`mp_cli/`、`third_party/`、`tools/` 含 800×480 预览渲染、音乐源桥 `music_hub.mjs` 与小智点歌 MCP 桥 `mcp_music_bridge.py`） |
 | `智伴1X-小智+ZhibanOS完整刷机包/` | 完整一键刷机包（含 `flash_tool.py`、`firmware/` 最新二进制与新版 `webapp/`、24 个 3D 卡通素材、50 册离线双语绘本、500 汉字/120 首古诗与 100 首经典儿歌/真人童声原唱） |
 | `docs/screenshots/` | 800×480 实渲染展示截图 |
 | `xiaozhi-zhiban/` | 小智语音助手与 `xwebd` 设备侧集成组件 |

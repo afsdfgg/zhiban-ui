@@ -163,12 +163,13 @@ int  zen_is_playing(void);
 void zen_play_file(const char *path);
 void zen_reload(void);
 /* 影音入口与语音/手机端点歌通道（详见 README「影音」章节） */
-void zen_open(int tab); /* 打开播放器并定位到 tab: 0=播放, 1=歌单, 2=白噪音 */
+void zen_open(int tab); /* 打开播放器并定位到 tab: 0=热门, 1=发现, 2=推荐 */
 int  zen_song_count(void);
 int  zen_play_query(const char *q, char *title_out, size_t cap); /* 1=已开始播放 0=没找到 -1=参数错 */
 int  zen_now_title(char *out, size_t cap);
 int  zen_song_at(int idx, char *title, size_t cap, char *path, size_t pcap);
 int  zen_control(const char *action); /* play/pause/toggle/next/prev/stop */
+int  zen_play_board_item(int tab, int idx); /* 音乐源榜单点播：tab 0=热门 2=推荐，1=已开始下载 */
 /* Ambient fullscreen: controls hide after 5s of no touch while playing */
 int  zen_fullscreen_active(void);
 void zen_exit_fullscreen(void);

@@ -440,6 +440,55 @@ int main(int argc, char **argv) {
             finish(path);
         }
     }
+    if (!strcmp(what, "music")) {
+        /* 音乐源三页：热门 / 发现 / 推荐（含榜单与助眠面板） */
+        extern void zb_preview_zen_tab(int tab);
+        extern void zb_preview_board(int tab, int n);
+        extern void zb_preview_zen_noise(int on);
+        extern void hub_preview_seed(void);
+        extern void zb_preview_zen_qr(int on);
+        hub_preview_seed();
+
+        ui_theme_apply_kid(0); gfx_build_wallpaper(0);
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 0;
+        zb_preview_board(0, 10);
+        zb_preview_zen_tab(0);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_hot_boy.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 0;
+        zb_preview_zen_tab(1);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_discover_boy.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 0;
+        zb_preview_board(2, 8);
+        zb_preview_zen_tab(2);
+        zb_preview_zen_noise(0);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_recommend_boy.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 0;
+        zb_preview_zen_noise(1);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_noise_boy.ppm", outdir); finish(path);
+        zb_preview_zen_noise(0);
+
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 0;
+        zb_preview_zen_tab(0);
+        zb_preview_zen_qr(1);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_source_qr.ppm", outdir); finish(path);
+        zb_preview_zen_qr(0);
+
+        ui_theme_apply_kid(1); gfx_build_wallpaper(0);
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 1;
+        zb_preview_board(0, 10);
+        zb_preview_zen_tab(0);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_hot_girl.ppm", outdir); finish(path);
+        return 0;
+    }
     if (!strcmp(what, "av")) {
         /* 影音入口：男宝/女宝首页 + 影音页 + 音乐歌单 / 扫码推歌浮层 */
         extern void zb_preview_zen_tab(int tab);

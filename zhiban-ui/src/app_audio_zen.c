@@ -4,6 +4,7 @@
 #endif
 #include "apps.h"
 #include "minimp3.h"
+#include "music_hub.h"
 #include "net_http.h"
 #include "qr_mini.h"
 #include "voice_hud.h"
@@ -980,6 +981,7 @@ static void zen_start(int mode, uint64_t now_ms) {
 }
 
 void zen_init(void) {
+    hub_load_config();
     load_studio_url();
     scan_songs();
     query_or_set_vol(0, 0);
@@ -1068,14 +1070,119 @@ int zen_song_at(int idx, char *title, size_t cap, char *path, size_t pcap) {
     return ok;
 }
 
+/* ================== 音乐源（热门 / 推荐） ================== */
+static HubItem g_hot[HUB_MAX_ITEMS];
+static HubItem g_rec[HUB_MAX_ITEMS];
+static int  g_hot_count = 0;
+static int  g_rec_count = 0;
+static int  g_hot_scroll = 0;
+static int  g_rec_scroll = 0;
+static int  g_board_loading = 0;
+static int  g_rec_noise = 0;      /* 推荐页：1 = 白噪音面板 */
+static int  g_dl_busy = 0;        /* 音乐源歌曲下载中 */
+static char g_dl_msg[96] = "";
+static char g_dl_path[256] = "";
+static volatile int g_dl_done = 0;
+static char g_dl_done_path[256] = "";
+static char g_play_key[64] = "";   /* 最近一次从音乐源点播的歌曲 key（列表高亮用） */
+
+/* 是否真有用户歌曲（只有内置示例音频时不算） */
+static int zen_has_real_songs(void) {
+    pthread_mutex_lock(&g_zlock);
+    int n = g_song_count;
+    int real = 0;
+    for (int i = 0; i < n && i < 8; i++) {
+        if (!strstr(g_songs[i].path, "use_limit_exhausted")) { real = 1; break; }
+    }
+    pthread_mutex_unlock(&g_zlock);
+    return real;
+}
+
+/* 前置声明：事件处理要用到迷你播放条坐标 */
+static void mini_rects(int w, int h, Rect *prev, Rect *tog, Rect *next,
+                       Rect *volm, Rect *volp, Rect *fs);
+
+static HubItem *board_items(int tab) { return (tab == 2) ? g_rec : g_hot; }
+static int *board_count_ref(int tab) { return (tab == 2) ? &g_rec_count : &g_hot_count; }
+static int *board_scroll_ref(int tab) { return (tab == 2) ? &g_rec_scroll : &g_hot_scroll; }
+static const char *board_id(int tab) { return (tab == 2) ? "recommend" : "hot"; }
+
+/* 拉取榜单（同步，仅切换页面时调用一次；失败保留旧数据/本地缓存） */
+static void board_fill(int tab) {
+    g_board_loading = 1;
+    int n = hub_board(board_id(tab), board_items(tab), HUB_MAX_ITEMS);
+    if (n >= 0) *board_count_ref(tab) = n;
+    g_board_loading = 0;
+}
+
+static void *board_dl_thread(void *arg) {
+    (void)arg;
+    /* g_dl_done_path 在创建线程前存的是下载地址；下载期间被替换为目标文件路径 */
+    char src_url[512];
+    snprintf(src_url, sizeof(src_url), "%s", g_dl_done_path);
+    int rc = http_download_file(src_url, g_dl_path, 24u * 1024u * 1024u);
+    if (rc == 0) {
+        g_dl_done = 1;
+    } else {
+        snprintf(g_dl_msg, sizeof(g_dl_msg), "下载失败 %d（检查桥是否在线）", rc);
+    }
+    g_dl_busy = 0;
+    return NULL;
+}
+
+/* 播放音乐源里的一首歌：先下载到本地（设备只播本地文件），再交给播放器 */
+static int board_play(int tab, int idx) {
+    int n = *board_count_ref(tab);
+    if (idx < 0 || idx >= n || g_dl_busy) return 0;
+    HubItem *it = board_items(tab);
+    char url[512];
+    if (hub_stream_url(&it[idx], url, sizeof(url)) != 0) {
+        snprintf(g_dl_msg, sizeof(g_dl_msg), "还没配置音乐源桥地址");
+        return 0;
+    }
+    snprintf(g_dl_path, sizeof(g_dl_path), "/mnt/udisk/music/hub_%s.mp3", it[idx].key);
+    snprintf(g_dl_msg, sizeof(g_dl_msg), "正在缓冲：%s", it[idx].title);
+    snprintf(g_play_key, sizeof(g_play_key), "%s", it[idx].key);
+    g_dl_done = 0;
+
+    /* 已经下载过且文件有效，直接播放 */
+    struct stat stbuf;
+    if (stat(g_dl_path, &stbuf) == 0 && stbuf.st_size > 65536) {
+        char keep[256];
+        snprintf(keep, sizeof(keep), "%s", g_dl_path);
+        zen_play_file(keep);
+        g_fs = 1;
+        g_last_touch_ms = 0;
+        return 1;
+    }
+
+    g_dl_busy = 1;
+    /* 下载地址先落到 g_dl_done_path，线程读取后再完成下载 */
+    snprintf(g_dl_done_path, sizeof(g_dl_done_path), "%s", url);
+    pthread_t th;
+    if (pthread_create(&th, NULL, board_dl_thread, NULL) == 0) {
+        pthread_detach(th);
+    } else {
+        g_dl_busy = 0;
+        snprintf(g_dl_msg, sizeof(g_dl_msg), "无法启动下载线程");
+        return 0;
+    }
+    return 1;
+}
+
 void zen_open(int tab) {
     if (zen_song_count() == 0) scan_songs();
     if (tab < 0 || tab > 2) tab = 0;
     g_tab = tab;
     g_scroll_y = 0;
+    g_hot_scroll = 0;
+    g_rec_scroll = 0;
     g_fs = 0;
     g_show_qr = 0;
+    g_rec_noise = 0;
     g_last_touch_ms = 0;
+    if (tab == 0) board_fill(0);
+    if (tab == 2) board_fill(2);
 }
 
 /* 小智 / 手机端「点歌」：按歌名（或文件名）模糊匹配，命中即播放 */
@@ -1132,6 +1239,13 @@ int zen_control(const char *action) {
     return 0;
 }
 
+/* 手机端「榜单预览」点播：与屏上点行一致 */
+int zen_play_board_item(int tab, int idx) {
+    if (tab != 0 && tab != 2) tab = 0;
+    if (*board_count_ref(tab) == 0) board_fill(tab);
+    return board_play(tab, idx);
+}
+
 /* ================== Playlist Scroll Helpers ================== */
 static int list_max_scroll(int view_h) {
     int total = g_song_count * LIST_ROW_STEP;
@@ -1166,9 +1280,16 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
         return;
     }
 
-    if (g_tab == 1) {
-        Rect list_box = {20, y + 58, w - 40, h - (y + 58) - 16};
+    /* 列表拖动：tab1=发现（本地歌单），tab0/tab2=音乐源榜单 */
+    int board_mode = (g_tab == 0) || (g_tab == 2 && !g_rec_noise);
+    if (g_tab == 1 || board_mode) {
+        Rect list_box = board_mode
+            ? (Rect){20, y + 74, w - 40, h - (y + 74) - 84}
+            : (Rect){20, y + 58, w - 40, h - (y + 58) - 16};
         int view_h = list_box.h - 16;
+        int *scrollp = board_mode ? board_scroll_ref(g_tab) : &g_scroll_y;
+        int totalpx = board_mode ? (*board_count_ref(g_tab)) * LIST_ROW_STEP : g_song_count * LIST_ROW_STEP;
+        int max_sc = totalpx > view_h ? totalpx - view_h : 0;
 
         if (ev->type == TOUCH_DOWN) {
             g_dragging = 0;
@@ -1176,7 +1297,7 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
             if (rect_contains(list_box, ev->x, ev->y)) {
                 g_dragging = 1;
                 g_drag_start_y = ev->y;
-                g_drag_start_scroll = g_scroll_y;
+                g_drag_start_scroll = *scrollp;
             }
             return;
         }
@@ -1184,7 +1305,10 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
             if (g_dragging) {
                 int dy = ev->y - g_drag_start_y;
                 if (abs(dy) > 10) g_drag_moved = 1;
-                g_scroll_y = list_clamp_scroll(g_drag_start_scroll - dy, view_h);
+                int v = g_drag_start_scroll - dy;
+                if (v < 0) v = 0;
+                if (v > max_sc) v = max_sc;
+                *scrollp = v;
                 st->need_redraw = 1;
             }
             return;
@@ -1195,7 +1319,9 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
         }
         if (ev->type == TOUCH_SWIPE_UP) {
             if (rect_contains(list_box, ev->start_x, ev->start_y)) {
-                g_scroll_y = list_clamp_scroll(g_scroll_y + 90, view_h);
+                int v = *scrollp + 90;
+                if (v > max_sc) v = max_sc;
+                *scrollp = v;
                 g_dragging = 0;
                 g_drag_moved = 0;
                 st->need_redraw = 1;
@@ -1204,28 +1330,13 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
         }
         if (ev->type == TOUCH_SWIPE_DOWN) {
             if (rect_contains(list_box, ev->start_x, ev->start_y)) {
-                g_scroll_y = list_clamp_scroll(g_scroll_y - 90, view_h);
+                int v = *scrollp - 90;
+                if (v < 0) v = 0;
+                *scrollp = v;
                 g_dragging = 0;
                 g_drag_moved = 0;
                 st->need_redraw = 1;
             }
-            return;
-        }
-    } else if (g_tab == 0) {
-        if (ev->type == TOUCH_SWIPE_LEFT) {
-            pthread_mutex_lock(&g_zlock);
-            if (g_song_count > 0) g_song_idx = (g_song_idx + 1) % g_song_count;
-            pthread_mutex_unlock(&g_zlock);
-            zen_start(1, st->now_ms);
-            st->need_redraw = 1;
-            return;
-        }
-        if (ev->type == TOUCH_SWIPE_RIGHT) {
-            pthread_mutex_lock(&g_zlock);
-            if (g_song_count > 0) g_song_idx = (g_song_idx - 1 + g_song_count) % g_song_count;
-            pthread_mutex_unlock(&g_zlock);
-            zen_start(1, st->now_ms);
-            st->need_redraw = 1;
             return;
         }
     }
@@ -1241,68 +1352,106 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
     Rect t1 = {208, y, 176, 46};
     Rect t2 = {396, y, 190, 46};
     if (rect_contains(t0, ev->x, ev->y)) {
+        int changed = (g_tab != 0);
         g_tab = 0;
+        if (changed) board_fill(0);
         st->need_redraw = 1;
         return;
     }
     if (rect_contains(t1, ev->x, ev->y)) {
         g_tab = 1;
+        g_rec_noise = 0;
         if (!g_zen_playing) scan_songs();
         st->need_redraw = 1;
         return;
     }
     if (rect_contains(t2, ev->x, ev->y)) {
+        int changed = (g_tab != 2 || g_rec_noise);
         g_tab = 2;
+        g_rec_noise = 0;
+        if (changed) board_fill(2);
         st->need_redraw = 1;
         return;
     }
 
-    Rect b_vis_top = {w - 20 - 180, y, 180, 46};
+    Rect b_src_top = {w - 20 - 88 - 88 - 8, y, 88, 46};
+    Rect b_ref_top = {w - 20 - 88, y, 88, 46};
 
-    if (g_tab == 0) {
-        if (rect_contains(b_vis_top, ev->x, ev->y)) {
-            g_vis_mode = (g_vis_mode + 1) % 4;
+    if (g_tab == 0 || (g_tab == 2 && !g_rec_noise)) {
+        int tab = g_tab;
+        if (rect_contains(b_src_top, ev->x, ev->y)) {
+            g_show_qr = 1;
             st->need_redraw = 1;
             return;
         }
-        Rect stage = {20, 132, w - 40, 232};
-        if (rect_contains(stage, ev->x, ev->y)) {
-            g_vis_mode = (g_vis_mode + 1) % 4;
+        if (rect_contains(b_ref_top, ev->x, ev->y)) {
+            if (tab == 2) g_rec_noise = 1;
+            else board_fill(0);
             st->need_redraw = 1;
             return;
         }
 
-        int by = h - 68;
-        int widths[8] = {96, 96, 92, 128, 92, 96, 52, 52};
-        Rect btns[8];
-        int bx = 20;
-        for (int i = 0; i < 8; i++) {
-            btns[i] = (Rect){bx, by, widths[i], 56};
-            bx += widths[i] + 8;
-        }
-        if (rect_contains(btns[0], ev->x, ev->y)) {
-            g_vis_mode = (g_vis_mode + 1) % 4;
-        } else if (rect_contains(btns[1], ev->x, ev->y)) {
-            g_play_mode = (g_play_mode + 1) % 3;
-        } else if (rect_contains(btns[2], ev->x, ev->y)) {
+        Rect b_prev, b_tog, b_next, b_volm, b_volp, b_fs;
+        mini_rects(w, h, &b_prev, &b_tog, &b_next, &b_volm, &b_volp, &b_fs);
+        if (rect_contains(b_prev, ev->x, ev->y)) {
             pthread_mutex_lock(&g_zlock);
             if (g_song_count > 0) g_song_idx = (g_song_idx - 1 + g_song_count) % g_song_count;
             pthread_mutex_unlock(&g_zlock);
             zen_start(1, st->now_ms);
-        } else if (rect_contains(btns[3], ev->x, ev->y)) {
+            st->need_redraw = 1;
+            return;
+        }
+        if (rect_contains(b_tog, ev->x, ev->y)) {
             if (g_zen_playing && g_play_worker_mode == 1) zen_stop_all();
             else zen_start(1, st->now_ms);
-        } else if (rect_contains(btns[4], ev->x, ev->y)) {
+            st->need_redraw = 1;
+            return;
+        }
+        if (rect_contains(b_next, ev->x, ev->y)) {
             pthread_mutex_lock(&g_zlock);
             if (g_song_count > 0) g_song_idx = (g_song_idx + 1) % g_song_count;
             pthread_mutex_unlock(&g_zlock);
             zen_start(1, st->now_ms);
-        } else if (rect_contains(btns[5], ev->x, ev->y)) {
-            start_lrc_fetch_for(g_song_idx, 1);
-        } else if (rect_contains(btns[6], ev->x, ev->y)) {
+            st->need_redraw = 1;
+            return;
+        }
+        if (rect_contains(b_volm, ev->x, ev->y)) {
             query_or_set_vol(1, g_sys_vol - 4);
-        } else if (rect_contains(btns[7], ev->x, ev->y)) {
+            st->need_redraw = 1;
+            return;
+        }
+        if (rect_contains(b_volp, ev->x, ev->y)) {
             query_or_set_vol(1, g_sys_vol + 4);
+            st->need_redraw = 1;
+            return;
+        }
+        if (rect_contains(b_fs, ev->x, ev->y)) {
+            g_vis_mode = (g_vis_mode + 1) % 4;
+            st->need_redraw = 1;
+            return;
+        }
+
+        Rect mini = {20, h - 76, w - 40, 56};
+        if (rect_contains(mini, ev->x, ev->y)) {
+            if (zen_song_count() > 0) {
+                g_fs = 1;
+                g_fs_enter_ms = st->now_ms;
+                g_last_touch_ms = st->now_ms;
+                st->need_redraw = 1;
+            }
+            return;
+        }
+
+        Rect list_box = {20, y + 74, w - 40, h - (y + 74) - 84};
+        int view_y = list_box.y + 8;
+        int view_h = list_box.h - 16;
+        if (!moved && rect_contains(list_box, ev->x, ev->y) && ev->y >= view_y && ev->y < view_y + view_h) {
+            int off = ev->y - view_y + *board_scroll_ref(tab);
+            int idx = off / LIST_ROW_STEP;
+            int in_row = off % LIST_ROW_STEP;
+            if (idx >= 0 && idx < *board_count_ref(tab) && in_row <= LIST_ROW_H + 4) {
+                board_play(tab, idx);
+            }
         }
         st->need_redraw = 1;
     } else if (g_tab == 1) {
@@ -1335,6 +1484,12 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
             }
         }
     } else {
+        Rect b_back_rec = {w - 20 - 108, y, 108, 46};
+        if (rect_contains(b_back_rec, ev->x, ev->y)) {
+            g_rec_noise = 0;
+            st->need_redraw = 1;
+            return;
+        }
         for (int i = 0; i < 5; i++) {
             Rect nb = {24 + (i % 3) * 252, y + 66 + (i / 3) * 92, 236, 78};
             if (rect_contains(nb, ev->x, ev->y)) {
@@ -1378,18 +1533,160 @@ void zen_tick(AppState *st) {
         st->need_redraw = 1;
     }
 
-    /* 仅音乐播放页在播放音乐时自动进黑胶全屏；白噪音模式或歌曲列表绝不进黑胶全屏 */
-    if (g_last_touch_ms == 0) g_last_touch_ms = st->now_ms;
-    if (!g_zen_playing || g_play_worker_mode != 1 || g_tab != 0) {
-        if (g_fs) { g_fs = 0; st->need_redraw = 1; }
-        g_last_touch_ms = st->now_ms;
-        return;
-    }
-    if (!g_fs && st->now_ms - g_last_touch_ms >= FS_DELAY_MS && !voice_hud_is_session_busy()) {
+    /* 音乐源歌曲下载完成：交给播放器并进入全屏播放页 */
+    if (g_dl_done) {
+        g_dl_done = 0;
+        char p[256];
+        snprintf(p, sizeof(p), "%s", g_dl_path);
+        zen_play_file(p);
         g_fs = 1;
         g_fs_enter_ms = st->now_ms;
+        g_last_touch_ms = st->now_ms;
         st->need_redraw = 1;
     }
+    if (g_dl_busy) st->need_redraw = 1;
+
+    if (g_last_touch_ms == 0) g_last_touch_ms = st->now_ms;
+    /* 全屏播放页不再自动进入（列表页常驻），仅保持触摸计时 */
+    if (g_fs) g_last_touch_ms = st->now_ms;
+}
+
+/* ================== 音乐源列表页（热门 / 推荐） ================== */
+static void mini_rects(int w, int h, Rect *prev, Rect *tog, Rect *next,
+                       Rect *volm, Rect *volp, Rect *fs) {
+    Rect mini = {20, h - 76, w - 40, 56};
+    prev->x = mini.x + 8;         prev->y = mini.y + 8;  prev->w = 90;  prev->h = 40;
+    tog->x = prev->x + 98;        tog->y = mini.y + 8;   tog->w = 112;  tog->h = 40;
+    next->x = tog->x + 120;       next->y = mini.y + 8;  next->w = 90;  next->h = 40;
+    fs->x = mini.x + mini.w - 92; fs->y = mini.y + 8;    fs->w = 84;    fs->h = 40;
+    volp->x = fs->x - 52;         volp->y = mini.y + 8;  volp->w = 44;  volp->h = 40;
+    volm->x = volp->x - 52;       volm->y = mini.y + 8;  volm->w = 44;  volm->h = 40;
+}
+
+static void render_mini_bar(AppState *st) {
+    int w = gfx_width(), h = gfx_height();
+    Rect mini = {20, h - 76, w - 40, 56};
+    Rect b_prev, b_tog, b_next, b_volm, b_volp, b_fs;
+    mini_rects(w, h, &b_prev, &b_tog, &b_next, &b_volm, &b_volp, &b_fs);
+
+    uint16_t bg = UI->surface_alt;
+    gfx_fill_round_rect(mini.x, mini.y, mini.w, mini.h, 16, bg);
+    gfx_stroke_round_rect(mini.x, mini.y, mini.w, mini.h, 16, 1, UI->hairline);
+
+    ui_btn(b_prev, "上一首", UI_BTN_GHOST, 0, 15);
+    int playing = (g_zen_playing && g_play_worker_mode == 1);
+    ui_btn(b_tog, playing ? "暂停" : "播放", UI_BTN_PRIMARY, 0, 16);
+    ui_btn(b_next, "下一首", UI_BTN_GHOST, 0, 15);
+    ui_btn(b_volm, "音-", UI_BTN_QUIET, 0, 15);
+    ui_btn(b_volp, "音+", UI_BTN_QUIET, 0, 15);
+    ui_btn(b_fs, "动效", UI_BTN_QUIET, 0, 15);
+
+    char now[96] = "";
+    zen_now_title(now, sizeof(now));
+    Rect tx = {b_next.x + b_next.w + 10, mini.y + 8, b_volm.x - (b_next.x + b_next.w + 18), 40};
+    if (tx.w > 40) {
+        gfx_set_clip(tx.x, tx.y, tx.w, tx.h);
+        if (g_dl_busy) {
+            gfx_draw_text(tx.x, tx.y + 9, g_dl_msg[0] ? g_dl_msg : "正在缓冲…", 15, UI->accent);
+        } else if (now[0] && zen_has_real_songs()) {
+            char line[140];
+            snprintf(line, sizeof(line), "%s%s", playing ? "正在播放 · " : "", now);
+            gfx_draw_text(tx.x, tx.y + 9, line, 15, UI->ink);
+        } else {
+            gfx_draw_text(tx.x, tx.y + 9, "选一首歌开始播放", 15, UI->muted);
+        }
+        gfx_reset_clip();
+    }
+    (void)st;
+}
+
+static void render_board(AppState *st, int tab) {
+    int w = gfx_width(), h = gfx_height();
+    int y = TOPBAR_H + 10;
+
+    Rect b_src = {w - 20 - 88 - 88 - 8, y, 88, 46};
+    Rect b_ref = {w - 20 - 88, y, 88, 46};
+    ui_btn(b_src, "音乐源", UI_BTN_GHOST, 0, 15);
+
+    if (tab == 2) {
+        /* 推荐页右侧给一个「助眠」入口，切回白噪音面板 */
+        ui_btn(b_ref, "助眠", UI_BTN_GHOST, 0, 15);
+    } else {
+        ui_btn(b_ref, g_board_loading ? "…" : "刷新", UI_BTN_GHOST, 0, 15);
+    }
+
+    const HubStatus *hs = hub_status();
+    char stl[192];
+    if (!hs->hub[0]) {
+        snprintf(stl, sizeof(stl), "未配置音乐源 · 点右上「音乐源」扫码填写桥地址");
+    } else if (!hs->online) {
+        snprintf(stl, sizeof(stl), "桥离线 %s · 显示上次缓存", hs->hub);
+    } else {
+        snprintf(stl, sizeof(stl), "音乐源 %s · %s",
+                 hs->name[0] ? hs->name : "已连接",
+                 hs->platforms[0] ? hs->platforms : "内置榜单");
+    }
+    gfx_set_clip(22, y + 50, w - 44, 20);
+    gfx_draw_text(22, y + 50, stl, 13, UI->muted);
+    gfx_reset_clip();
+
+    Rect list_box = {20, y + 74, w - 40, h - (y + 74) - 84};
+    int view_y = list_box.y + 8;
+    int view_h = list_box.h - 16;
+    int *scroll = board_scroll_ref(tab);
+    int cnt = *board_count_ref(tab);
+    HubItem *items = board_items(tab);
+    int total = cnt * LIST_ROW_STEP;
+    int max_sc = total > view_h ? total - view_h : 0;
+    if (*scroll > max_sc) *scroll = max_sc;
+    if (*scroll < 0) *scroll = 0;
+
+    ui_card(list_box, 0);
+    gfx_set_clip(list_box.x + 8, view_y, list_box.w - 22, view_h);
+
+    if (cnt == 0) {
+        const char *tip = g_board_loading ? "正在从音乐源读取…" : "还没有内容 · 点右上「音乐源」配置后刷新";
+        gfx_draw_text_centered((Rect){list_box.x, view_y + view_h / 2 - 20, list_box.w, 40},
+                               tip, 16, UI->muted);
+    }
+
+    for (int i = 0; i < cnt; i++) {
+        int ry = view_y + i * LIST_ROW_STEP - *scroll;
+        if (ry + LIST_ROW_H < view_y || ry > view_y + view_h) continue;
+        int sel = (g_play_key[0] && strcmp(items[i].key, g_play_key) == 0);
+        uint16_t rc = sel ? UI->accent : UI->surface_alt;
+        uint16_t tc = sel ? UI->on_accent : UI->ink;
+        gfx_fill_round_rect(list_box.x + 12, ry, list_box.w - 34, LIST_ROW_H, 12, rc);
+        if (!sel) gfx_stroke_round_rect(list_box.x + 12, ry, list_box.w - 34, LIST_ROW_H, 1, 1, UI->hairline);
+
+        char row_s[160];
+        snprintf(row_s, sizeof(row_s), "%d. %s", i + 1, items[i].title);
+        gfx_set_clip(list_box.x + 20, ry, list_box.w - 150, LIST_ROW_H);
+        gfx_draw_text(list_box.x + 26, ry + 15, row_s, 19, tc);
+        gfx_reset_clip();
+        if (items[i].artist[0]) {
+            int aw = (int)gfx_measure_text(items[i].artist, 13);
+            if (aw > 120) aw = 120;
+            gfx_set_clip(list_box.x + list_box.w - aw - 34, ry, aw + 6, LIST_ROW_H);
+            gfx_draw_text(list_box.x + list_box.w - 28 - aw, ry + 20, items[i].artist, 13,
+                          sel ? UI->on_accent : UI->muted);
+            gfx_reset_clip();
+        }
+    }
+    gfx_reset_clip();
+
+    if (max_sc > 0) {
+        int sx = list_box.x + list_box.w - 11;
+        int sy = view_y + 4, sh = view_h - 8;
+        gfx_fill_round_rect(sx, sy, 5, sh, 2, UI->surface_alt);
+        int th = (sh * view_h) / (total > 0 ? total : 1);
+        if (th < 28) th = 28;
+        if (th > sh) th = sh;
+        int ty = sy + ((sh - th) * (*scroll)) / (max_sc > 0 ? max_sc : 1);
+        gfx_fill_round_rect(sx, ty, 5, th, 2, UI->accent);
+    }
+
+    render_mini_bar(st);
 }
 
 /* ================== Visualizer Renderers ================== */
@@ -1726,7 +2023,7 @@ static void zen_render_fullscreen(AppState *st) {
     }
 }
 
-/* 扫码推歌浮层：二维码指向手机端 /music 推送页 */
+/* 音乐源浮层：二维码指向手机端 /music 音乐源设置页 */
 static void zen_render_qr_overlay(AppState *st) {
     int w = gfx_width(), h = gfx_height();
     char url[64];
@@ -1738,9 +2035,9 @@ static void zen_render_qr_overlay(AppState *st) {
     Rect card = {w / 2 - 170, 40, 340, 400};
     gfx_fill_round_rect(card.x, card.y + 5, card.w, card.h, 22, rgb565(210, 216, 228));
     gfx_fill_round_rect(card.x, card.y, card.w, card.h, 22, rgb565(255, 255, 255));
-    gfx_draw_text_centered((Rect){card.x, card.y + 16, card.w, 34}, "扫码推歌", 26, UI->ink);
+    gfx_draw_text_centered((Rect){card.x, card.y + 16, card.w, 34}, "音乐源", 26, UI->ink);
     gfx_draw_text_centered((Rect){card.x, card.y + 54, card.w, 24},
-                           "手机扫码 · 上传音乐 / 推送直链", 15, UI->muted);
+                           "手机扫码 · 填桥地址 / 推送音源链接", 15, UI->muted);
 
     QrMini qr;
     Rect qbox = {card.x + 42, card.y + 88, 256, 256};
@@ -1784,13 +2081,15 @@ void zen_render(AppState *st) {
     Rect t1 = {208, y, 176, 46};
     Rect t2 = {396, y, 190, 46};
     gfx_fill_round_rect_alpha(t0.x, t0.y, t0.w, t0.h, 12, g_tab == 0 ? COL_BLUE : COL_CARD, 225);
-    gfx_draw_text_centered(t0, "音乐播放", 20, COL_TEXT);
+    gfx_draw_text_centered(t0, "热门", 20, COL_TEXT);
     gfx_fill_round_rect_alpha(t1.x, t1.y, t1.w, t1.h, 12, g_tab == 1 ? COL_BLUE : COL_CARD, 225);
-    gfx_draw_text_centered(t1, "歌曲列表", 20, COL_TEXT);
+    gfx_draw_text_centered(t1, "发现", 20, COL_TEXT);
     gfx_fill_round_rect_alpha(t2.x, t2.y, t2.w, t2.h, 12, g_tab == 2 ? COL_BLUE : COL_CARD, 225);
-    gfx_draw_text_centered(t2, "助眠白噪音", 20, COL_TEXT);
+    gfx_draw_text_centered(t2, "推荐", 20, COL_TEXT);
 
     if (g_tab == 0) {
+        render_board(st, 0);
+    } else if (0) {
         static const char *vis_names[4] = {"黑胶唱片", "频谱律动", "流光声波", "纯享歌词"};
         Rect b_vis_top = {w - 20 - 180, y, 180, 46};
         ui_btn(b_vis_top, vis_names[g_vis_mode], UI_BTN_GHOST, 0, 16);
@@ -1895,7 +2194,7 @@ void zen_render(AppState *st) {
     } else if (g_tab == 1) {
         Rect b_qr_top = {w - 20 - 88 - 88 - 8, y, 88, 46};
         Rect b_ref_top = {w - 20 - 88, y, 88, 46};
-        ui_btn(b_qr_top, "扫码推歌", UI_BTN_PRIMARY, 0, 15);
+        ui_btn(b_qr_top, "音乐源", UI_BTN_PRIMARY, 0, 15);
         ui_btn(b_ref_top, "刷新", UI_BTN_GHOST, 0, 16);
 
         Rect list_box = {20, y + 58, w - 40, h - (y + 58) - 16};
@@ -1958,7 +2257,9 @@ void zen_render(AppState *st) {
             int ty = sy + ((sh - th) * g_scroll_y) / max_sc;
             gfx_fill_round_rect(sx, ty, 5, th, 2, UI->accent);
         }
-    } else {
+    } else if (g_rec_noise) {
+        Rect b_back_rec = {w - 20 - 108, y, 108, 46};
+        ui_btn(b_back_rec, "推荐列表", UI_BTN_GHOST, 0, 15);
         const uint16_t cols[5] = {COL_BLUE, COL_CYAN, COL_AMBER, COL_PURPLE, COL_EMERALD};
         for (int i = 0; i < 5; i++) {
             Rect nb = {24 + (i % 3) * 252, y + 66 + (i / 3) * 92, 236, 78};
@@ -1977,6 +2278,8 @@ void zen_render(AppState *st) {
         int wn_on = (g_zen_playing && g_play_worker_mode == 0);
         gfx_fill_round_rect(b_go.x, b_go.y, b_go.w, b_go.h, 14, wn_on ? COL_ROSE : COL_EMERALD);
         gfx_draw_text_centered(b_go, wn_on ? "停止播放" : "开始助眠", 22, rgb565(255, 255, 255));
+    } else {
+        render_board(st, 2);
     }
 
     if (g_show_qr) zen_render_qr_overlay(st);
@@ -1985,6 +2288,25 @@ void zen_render(AppState *st) {
 #ifdef ZB_PREVIEW
 /* 仅桌面预览使用：伪造播放状态，便于在没有音频设备时检查全屏画面 */
 void zb_preview_zen_tab(int tab) { g_tab = tab; }
+void zb_preview_board(int tab, int n) {
+    static const char *demo[][2] = {
+        {"因为你还喜欢", "知晏"}, {"两 难", "加木"}, {"忘不掉的你", "h3R3"},
+        {"伞", "江辰"}, {"若把你", "Kirsty刘瑾睿"}, {"落日与晚风", "IN-K/王忻辰"},
+        {"夏天的风", "温岚"}, {"雨》, 爱", "沈以诚"}, {"我在等", "林宝馨"},
+        {"孤单心事", "蓝又时"}, {"浮光", "Jannik"}, {"水星记", "郭顶"},
+    };
+    int cnt = (int)(sizeof(demo) / sizeof(demo[0]));
+    if (n > cnt) n = cnt;
+    HubItem *it = board_items(tab);
+    for (int i = 0; i < n; i++) {
+        snprintf(it[i].title, sizeof(it[i].title), "%s", demo[i][0]);
+        snprintf(it[i].artist, sizeof(it[i].artist), "%s", demo[i][1]);
+        snprintf(it[i].source, sizeof(it[i].source), "wy");
+        snprintf(it[i].key, sizeof(it[i].key), "34721396%02d", i);
+    }
+    *board_count_ref(tab) = n;
+}
+void zb_preview_zen_noise(int on) { g_rec_noise = on ? 1 : 0; }
 void zb_preview_zen_qr(int on) { g_show_qr = on ? 1 : 0; }
 void zb_preview_zen_state(int playing, int vis_mode, int fs) {
     g_zen_playing = playing;
