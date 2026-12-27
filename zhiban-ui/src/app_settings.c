@@ -11,11 +11,11 @@
 static int g_vol = 28;
 static int g_autostart = 1;
 static int g_sub = 0;         /* 0=网格主页, 1=主题与屏幕, 2=萌眼屏保, 3=家长与电源, 4=手机直连 */
-static int g_confirm_act = 0; /* 0=无, 1=确认重启, 2=确认关机, 3=家长算术锁, 4=确认重置宠物等级 */
+static int g_confirm_act = 0; /* 0=无, 1=确认重启, 2=确认关机, 3=家长算术锁 */
 static int g_parent_unlocked = 0;
 static int g_pm_a = 15, g_pm_b = 8, g_pm_op = 0, g_pm_ans = 23;
 static int g_pm_opts[4] = {21, 23, 25, 29};
-/* 待执行动作：0=仅解锁, 1=设每日上限(g_pm_target_limit), 2=重置今日局数, 3=弹重置宠物确认 */
+/* 待执行动作：0=仅解锁, 1=设每日上限(g_pm_target_limit), 2=重置今日局数 */
 static int g_pm_action = 0;
 static int g_pm_target_limit = -1;
 
@@ -303,11 +303,10 @@ static void render_sub_display(AppState *st) {
     gfx_fill_round_rect(x2 + 104, y1 + 66, col_w - 208, 10, 5, rgb565(234, 238, 242));
     gfx_fill_round_rect(x2 + 104, y1 + 66, ((col_w - 208) * g_vol) / 40, 10, 5, kt->accent);
 
-    /* 时间制式 + 屏幕旋转 + 桌面悬浮宠物开关 */
-    int y2 = 338, cw3 = (w - 40 - 24) / 3;
-    Rect c_time = {20, y2, cw3, 120};
-    Rect c_rot  = {20 + cw3 + 12, y2, cw3, 120};
-    Rect c_fp   = {20 + (cw3 + 12) * 2, y2, cw3, 120};
+    /* 时间制式 + 屏幕旋转 */
+    int y2 = 338, cw2 = (w - 40 - 16) / 2;
+    Rect c_time = {20, y2, cw2, 120};
+    Rect c_rot  = {20 + cw2 + 16, y2, cw2, 120};
 
     gfx_fill_round_rect(c_time.x, c_time.y, c_time.w, c_time.h, 22, rgb565(255, 255, 255));
     gfx_stroke_round_rect(c_time.x, c_time.y, c_time.w, c_time.h, 22, 1, kt->card_border);
@@ -315,7 +314,6 @@ static void render_sub_display(AppState *st) {
     Rect bt = {c_time.x + 32, c_time.y + 56, c_time.w - 64, 48};
     gfx_fill_round_rect(bt.x, bt.y, bt.w, bt.h, 18, kt->accent);
     gfx_draw_text_centered(bt, st->time_12h ? "12 小时制" : "24 小时制", 17, rgb565(255, 255, 255));
-
     gfx_fill_round_rect(c_rot.x, c_rot.y, c_rot.w, c_rot.h, 22, rgb565(255, 255, 255));
     gfx_stroke_round_rect(c_rot.x, c_rot.y, c_rot.w, c_rot.h, 22, 1, kt->card_border);
     gfx_draw_text_centered((Rect){c_rot.x, c_rot.y + 14, c_rot.w, 30}, "屏幕显示方向", 18, kt->title_ink);
@@ -323,12 +321,6 @@ static void render_sub_display(AppState *st) {
     gfx_fill_round_rect(br.x, br.y, br.w, br.h, 18, kt->key_fn_bg);
     gfx_draw_text_centered(br, (st->rot == 3) ? "倒横屏 翻转" : "正横屏 翻转", 16, kt->title_ink);
 
-    gfx_fill_round_rect(c_fp.x, c_fp.y, c_fp.w, c_fp.h, 22, rgb565(255, 255, 255));
-    gfx_stroke_round_rect(c_fp.x, c_fp.y, c_fp.w, c_fp.h, 22, 1, kt->card_border);
-    gfx_draw_text_centered((Rect){c_fp.x, c_fp.y + 14, c_fp.w, 30}, "桌面悬浮宠物", 18, kt->title_ink);
-    Rect bfp = {c_fp.x + 32, c_fp.y + 56, c_fp.w - 64, 48};
-    gfx_fill_round_rect(bfp.x, bfp.y, bfp.w, bfp.h, 18, st->float_pet_on ? kt->confirm : rgb565(190, 198, 206));
-    gfx_draw_text_centered(bfp, st->float_pet_on ? "已开启" : "已关闭", 17, rgb565(255, 255, 255));
 }
 
 static void render_sub_saver(AppState *st) {
@@ -361,7 +353,7 @@ static void render_sub_power(AppState *st) {
     draw_settings_topbar(st, "家长与电源", 0);
     int w = 800;
 
-    /* 上半区：家长守护（每日游戏上限 + 重置今日局数 + 重置宠物等级） */
+    /* 上半区：家长守护（每日游戏上限 + 重置今日局数） */
     Rect pcard = {20, 88, w - 40, 168};
     gfx_fill_round_rect(pcard.x, pcard.y, pcard.w, pcard.h, 22, rgb565(255, 255, 255));
     gfx_stroke_round_rect(pcard.x, pcard.y, pcard.w, pcard.h, 22, 2, kt->accent);
@@ -383,12 +375,9 @@ static void render_sub_power(AppState *st) {
         gfx_draw_text_centered(lr, lnames[i], 17, active ? rgb565(255, 255, 255) : kt->title_ink);
     }
 
-    Rect b_rplay = {36, 200, 352, 44};
-    Rect b_rpet  = {412, 200, 352, 44};
+    Rect b_rplay = {200, 200, 400, 44};
     gfx_fill_round_rect(b_rplay.x, b_rplay.y, b_rplay.w, b_rplay.h, 16, kt->key_fn_bg);
     gfx_draw_text_centered(b_rplay, "重置今日游戏局数", 16, kt->accent);
-    gfx_fill_round_rect(b_rpet.x, b_rpet.y, b_rpet.w, b_rpet.h, 16, rgb565(255, 232, 224));
-    gfx_draw_text_centered(b_rpet, "重置宠物等级 (回 Lv.1)", 16, rgb565(212, 68, 52));
 
     /* 下半区：电源与休眠控制 */
     int pw = (w - 40 - 28 - 28) / 3;
@@ -468,7 +457,7 @@ static void render_sub_app(AppState *st) {
     gfx_draw_text_bold(384, 290, "手机工作台支持：", 18, kt->title_ink);
     gfx_draw_text(384, 324, "· 查看宝宝今日 / 累计学习报告", 16, kt->sub_ink);
     gfx_draw_text(384, 354, "· 切换男宝蓝天 / 女宝粉甜主题", 16, kt->sub_ink);
-    gfx_draw_text(384, 384, "· 每日游戏上限、悬浮宠物、重置宠物", 16, kt->sub_ink);
+    gfx_draw_text(384, 384, "· 每日游戏上限、重置今日局数", 16, kt->sub_ink);
     gfx_draw_text(384, 414, "· 上传儿歌 / 绘本 / 设置闹钟", 16, kt->sub_ink);
 }
 
@@ -508,17 +497,14 @@ void settings_render(AppState *st) {
         get_confirm_rects(&modal, &b_cancel, &b_ok);
         ui_card(modal, 0);
         gfx_stroke_round_rect(modal.x, modal.y, modal.w, modal.h, UI_R_CARD, 2,
-                              (g_confirm_act == 2 || g_confirm_act == 4) ? UI->danger : UI->accent);
-        const char *mt = g_confirm_act == 4 ? "确认重置宠物等级？" :
-                         (g_confirm_act == 2 ? "确认安全关机？" : "确认重启设备？");
-        const char *ms = g_confirm_act == 4 ? "将回到 Lv.1、星星币恢复 50" :
-                         (g_confirm_act == 2 ? "将保存配置并关闭电源" : "将保存配置并重新启动系统");
-        const char *mb = g_confirm_act == 4 ? "确认重置" :
-                         (g_confirm_act == 2 ? "立即关机" : "立即重启");
+                              (g_confirm_act == 2) ? UI->danger : UI->accent);
+        const char *mt = (g_confirm_act == 2) ? "确认安全关机？" : "确认重启设备？";
+        const char *ms = (g_confirm_act == 2) ? "将保存配置并关闭电源" : "将保存配置并重新启动系统";
+        const char *mb = (g_confirm_act == 2) ? "立即关机" : "立即重启";
         gfx_draw_text_centered((Rect){modal.x, modal.y + 24, modal.w, 42}, mt, 24, UI->ink);
         gfx_draw_text_centered((Rect){modal.x + 24, modal.y + 78, modal.w - 48, 36}, ms, 15, UI->muted);
         ui_btn(b_cancel, "取消", UI_BTN_GHOST, 0, 18);
-        ui_btn(b_ok, mb, (g_confirm_act == 2 || g_confirm_act == 4) ? UI_BTN_DANGER : UI_BTN_PRIMARY, 0, 18);
+        ui_btn(b_ok, mb, (g_confirm_act == 2) ? UI_BTN_DANGER : UI_BTN_PRIMARY, 0, 18);
     }
 }
 
@@ -542,8 +528,6 @@ void settings_handle_event(AppState *st, const TouchEvent *ev) {
                     } else if (act == 2) {
                         st->game_today_plays = 0;
                         app_save_config(st);
-                    } else if (act == 3) {
-                        g_confirm_act = 4;
                     }
                 } else {
                     gen_settings_math();
@@ -569,7 +553,6 @@ void settings_handle_event(AppState *st, const TouchEvent *ev) {
             g_confirm_act = 0;
             if (act == 1) app_system_reboot(st);
             else if (act == 2) app_system_poweroff(st);
-            else if (act == 4) { pet_reset_all(); st->need_redraw = 1; }
             return;
         }
         g_confirm_act = 0;
@@ -632,7 +615,7 @@ void settings_handle_event(AppState *st, const TouchEvent *ev) {
             st->need_redraw = 1;
             return;
         }
-        int y1 = 212, y2 = 338, cw3 = (w - 40 - 24) / 3;
+        int y1 = 212, y2 = 338, cw2 = (w - 40 - 16) / 2;
         if (rect_contains((Rect){34, y1 + 46, 76, 48}, ev->x, ev->y)) {
             app_set_brightness(st, st->brightness - 100);
         } else if (rect_contains((Rect){20 + col_w - 90, y1 + 46, 76, 48}, ev->x, ev->y)) {
@@ -641,16 +624,13 @@ void settings_handle_event(AppState *st, const TouchEvent *ev) {
             set_vol(g_vol - 4);
         } else if (rect_contains((Rect){x2 + col_w - 90, y1 + 46, 76, 48}, ev->x, ev->y)) {
             set_vol(g_vol + 4);
-        } else if (rect_contains((Rect){20 + 32, y2 + 56, cw3 - 64, 48}, ev->x, ev->y)) {
+        } else if (rect_contains((Rect){20 + 32, y2 + 56, cw2 - 64, 48}, ev->x, ev->y)) {
             st->time_12h = st->time_12h ? 0 : 1;
             app_save_config(st);
-        } else if (rect_contains((Rect){20 + cw3 + 12 + 32, y2 + 56, cw3 - 64, 48}, ev->x, ev->y)) {
+        } else if (rect_contains((Rect){20 + cw2 + 16 + 32, y2 + 56, cw2 - 64, 48}, ev->x, ev->y)) {
             st->rot = (st->rot == 1) ? 3 : 1;
             fb_set_rotation(st->rot);
             touch_set_rotation(st->rot);
-            app_save_config(st);
-        } else if (rect_contains((Rect){20 + (cw3 + 12) * 2 + 32, y2 + 56, cw3 - 64, 48}, ev->x, ev->y)) {
-            st->float_pet_on = st->float_pet_on ? 0 : 1;
             app_save_config(st);
         }
         st->need_redraw = 1;
@@ -692,24 +672,12 @@ void settings_handle_event(AppState *st, const TouchEvent *ev) {
                 return;
             }
         }
-        if (rect_contains((Rect){36, 200, 352, 44}, ev->x, ev->y)) {
+        if (rect_contains((Rect){200, 200, 400, 44}, ev->x, ev->y)) {
             if (g_parent_unlocked) {
                 st->game_today_plays = 0;
                 app_save_config(st);
             } else {
                 g_pm_action = 2;
-                g_pm_target_limit = -1;
-                gen_settings_math();
-                g_confirm_act = 3;
-            }
-            st->need_redraw = 1;
-            return;
-        }
-        if (rect_contains((Rect){412, 200, 352, 44}, ev->x, ev->y)) {
-            if (g_parent_unlocked) {
-                g_confirm_act = 4;
-            } else {
-                g_pm_action = 3;
                 g_pm_target_limit = -1;
                 gen_settings_math();
                 g_confirm_act = 3;

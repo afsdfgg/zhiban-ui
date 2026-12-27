@@ -40,7 +40,7 @@ typedef enum {
     /* Wi-Fi Settings */
     SCREEN_WIFI,
     /* Kids OS 3D Cartoon Screens */
-    SCREEN_PET,
+    SCREEN_AV,
     SCREEN_HUB_LEARN,
     SCREEN_HUB_AUDIO,
     SCREEN_HUB_TOOL,
@@ -64,7 +64,6 @@ typedef struct {
     int game_today_date;        /* YYYYMMDD */
     int game_today_plays;       /* 今日已玩局数 */
     int game_today_reward_mask; /* 按游戏独立记录今日已领星星位掩码 (每游戏每天仅 1 次, +1 星星) */
-    int float_pet_on;           /* 桌面悬浮宠物开关: 1=开启(默认), 0=关闭 */
     int rot;
     int brightness;
     int time_12h;          /* 0=24h (default), 1=12h */
@@ -325,26 +324,16 @@ const char *wifi_app_current_ssid(void);
 void wifi_app_preview_seed(void);
 #endif
 
-/* 21. Pet Companion (奶糖犬) */
-void pet_init(void);
-void pet_tick(AppState *st);
-void pet_handle_event(AppState *st, const TouchEvent *ev);
-void pet_render(AppState *st);
-int  pet_get_stars(void);
-void pet_add_stars(int delta);
-void pet_reset_all(void);
-const char *pet_get_name(void);
-int  pet_get_level(void);
-const char *pet_get_title(void);
-void pet_float_tick(AppState *st);
-void pet_float_draw(AppState *st);
-int  pet_float_handle_touch(AppState *st, const TouchEvent *ev);
-#ifdef ZB_PREVIEW
-void pet_preview_show_levelup(void);
-void pet_preview_set(int species, int panda_scene, int modal);
-void pet_preview_set_dress(int species, int panda_scene, int dress);
-void pet_preview_float_tap(AppState *st);
-#endif
+/* 21. 影音中心（音乐 / 视频） */
+void av_init(void);
+void av_tick(AppState *st);
+void av_handle_event(AppState *st, const TouchEvent *ev);
+void av_render(AppState *st);
+
+/* 21b. 星星币：学习打卡与游戏奖励的通用虚拟币 */
+int  stars_get(void);
+void stars_add(int delta);
+void stars_reset(void);
 
 /* 22. Kids Secondary Hub Menus (学习乐园 / 听读乐园 / 宝宝工具) */
 void hub_handle_event(AppState *st, const TouchEvent *ev);

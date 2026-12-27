@@ -99,7 +99,7 @@ void study_log_add(int kind) {
     else if (kind == 2) { g_log.t_poem++; g_log.tot_poem++; }
     else if (kind == 3) { g_log.t_en++; g_log.tot_en++; }
     g_log.today_stars += 3;
-    pet_add_stars(3);
+    stars_add(3);
     study_log_save();
 }
 
@@ -965,7 +965,7 @@ static void draw_study_topbar(const AppState *st, const char *title) {
     Rect sp = {630, 12, 154, 46};
     gfx_fill_round_rect(sp.x, sp.y, sp.w, sp.h, 23, kt->star_bg);
     char sb[32];
-    snprintf(sb, sizeof(sb), "星星: %d", pet_get_stars());
+    snprintf(sb, sizeof(sb), "星星: %d", stars_get());
     gfx_draw_text_centered(sp, sb, 18, kt->star_fg);
 }
 
@@ -1249,12 +1249,11 @@ static void render_report(const AppState *st) {
         gfx_draw_text_centered(mr, medals[i], 16, got ? kt->star_fg : kt->sub_ink);
     }
 
-    /* 宠物成长概览 */
+    /* 星星币概览 */
     Rect pcard = {28, 400, 744, 62};
     gfx_fill_round_rect(pcard.x, pcard.y, pcard.w, pcard.h, 22, kt->key_fn_bg);
     char pb[96];
-    snprintf(pb, sizeof(pb), "当前宠物：%s  Lv.%d 【%s】 · 星星币：%d",
-             pet_get_name(), pet_get_level(), pet_get_title(), pet_get_stars());
+    snprintf(pb, sizeof(pb), "累计星星币：%d 颗 · 学习打卡每次 +3 星", stars_get());
     gfx_set_clip(pcard.x + 12, pcard.y, pcard.w - 24, pcard.h);
     gfx_draw_text_centered(pcard, pb, 17, kt->title_ink);
     gfx_reset_clip();

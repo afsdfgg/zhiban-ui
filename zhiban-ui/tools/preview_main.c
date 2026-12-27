@@ -157,31 +157,11 @@ int main(int argc, char **argv) {
     fm_init();
     zen_init();
     if (!strcmp(what, "v6")) {
-        pet_init();
         study_kids_init();
         game_island_init();
         wifi_app_preview_seed();
 
-        /* 1. 蓝色奶糖犬戴暖暖围巾 */
-        ui_theme_apply_kid(0); gfx_build_wallpaper(0);
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set_dress(0, 0, 4);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/01_dog_scarf_glasses.ppm", outdir); finish(path);
-
-        /* 2. 大熊猫竹林戴暖暖围巾 */
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set_dress(1, 0, 4);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/02_panda_scarf.ppm", outdir); finish(path);
-
-        /* 3. 大熊猫戴酷炫墨镜 */
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set_dress(1, 0, 2);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/03_panda_glasses.ppm", outdir); finish(path);
-
-        /* 4. 4x2 学习乐园 + 今日打卡横条 */
+        /* 1. 4x2 学习乐园 + 今日打卡横条 */
         new_state(&st, SCREEN_HUB_LEARN); st.kid_theme = 0;
         hub_render(&st);
         snprintf(path, sizeof(path), "%s/04_hub_learn_8.ppm", outdir); finish(path);
@@ -225,74 +205,14 @@ int main(int argc, char **argv) {
         settings_render(&st);
         snprintf(path, sizeof(path), "%s/10_mobile_qr.ppm", outdir); finish(path);
 
-        /* 11. 首页带桌面悬浮宠物 + 气泡爱心 */
-        new_state(&st, SCREEN_HOME); st.kid_theme = 0; st.float_pet_on = 1;
-        pet_preview_set(0, 0, 0);
-        pet_preview_float_tap(&st);
-        zb_preview_home(&st, 0, 0);
-        pet_float_draw(&st);
-        snprintf(path, sizeof(path), "%s/11_home_float_pet.ppm", outdir); finish(path);
-
-        /* 12. 语音唤醒重构页（8 固定萌名卡片 + 优化灵敏度） */
+        /* 11. 语音唤醒重构页（8 固定萌名卡片 + 优化灵敏度） */
         new_state(&st, SCREEN_WAKEUP); st.kid_theme = 0;
         wakeup_init();
         wakeup_render(&st);
         snprintf(path, sizeof(path), "%s/12_wakeup_fixed.ppm", outdir); finish(path);
         return 0;
     }
-    if (!strcmp(what, "v5")) {
-        pet_init();
-
-        /* 1. 蓝 · 飞行员奶糖犬 */
-        ui_theme_apply_kid(0); gfx_build_wallpaper(0);
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set(0, 0, 0);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/01_boy_dog.ppm", outdir); finish(path);
-
-        /* 2. 粉 · 公主房奶糖犬 */
-        ui_theme_apply_kid(1); gfx_build_wallpaper(0);
-        new_state(&st, SCREEN_PET); st.kid_theme = 1;
-        pet_preview_set(0, 0, 0);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/02_girl_dog.ppm", outdir); finish(path);
-
-        /* 3. 蓝 · 大熊猫竹林啃竹 */
-        ui_theme_apply_kid(0); gfx_build_wallpaper(0);
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set(1, 0, 0);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/03_boy_panda_eat.ppm", outdir); finish(path);
-
-        /* 4. 蓝 · 大熊猫丛林荡秋千 */
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set(1, 1, 0);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/04_boy_panda_play.ppm", outdir); finish(path);
-
-        /* 5. 蓝 · 大熊猫泳池套泳圈 */
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set(1, 2, 0);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/05_boy_panda_bath.ppm", outdir); finish(path);
-
-        /* 6. 粉 · 大熊猫竹林啃竹 + 萌粉发卡 */
-        ui_theme_apply_kid(1); gfx_build_wallpaper(0);
-        new_state(&st, SCREEN_PET); st.kid_theme = 1;
-        pet_preview_set(1, 0, 0);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/06_girl_panda_eat.ppm", outdir); finish(path);
-
-        /* 7. 4 套伙伴组合切换弹窗 */
-        ui_theme_apply_kid(0); gfx_build_wallpaper(0);
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_preview_set(0, 0, 4);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/07_pet_picker_4.ppm", outdir); finish(path);
-        return 0;
-    }
     if (!strcmp(what, "v4")) {
-        pet_init();
         game_island_init();
         wakeup_init();
         screensaver_init();
@@ -303,10 +223,6 @@ int main(int argc, char **argv) {
         new_state(&st, SCREEN_HOME); st.kid_theme = 0;
         zb_preview_home(&st, 0, 0);
         snprintf(path, sizeof(path), "%s/boy_01_home.ppm", outdir); finish(path);
-
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/boy_02_pet.ppm", outdir); finish(path);
 
         new_state(&st, SCREEN_HUB_LEARN); st.kid_theme = 0;
         hub_render(&st);
@@ -337,11 +253,6 @@ int main(int argc, char **argv) {
         new_state(&st, SCREEN_HOME); st.kid_theme = 1;
         zb_preview_home(&st, 0, 0);
         snprintf(path, sizeof(path), "%s/girl_01_home.ppm", outdir); finish(path);
-
-        new_state(&st, SCREEN_PET); st.kid_theme = 1;
-        pet_preview_show_levelup();
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/girl_02_pet_levelup.ppm", outdir); finish(path);
 
         new_state(&st, SCREEN_HUB_LEARN); st.kid_theme = 1;
         hub_render(&st);
@@ -374,7 +285,6 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(what, "v3")) {
-        pet_init();
         game_island_init();
         wakeup_init();
         screensaver_init();
@@ -384,10 +294,6 @@ int main(int argc, char **argv) {
         new_state(&st, SCREEN_HOME); st.kid_theme = 0;
         zb_preview_home(&st, 0, 0);
         snprintf(path, sizeof(path), "%s/boy_01_home.ppm", outdir); finish(path);
-
-        new_state(&st, SCREEN_PET); st.kid_theme = 0;
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/boy_02_pet.ppm", outdir); finish(path);
 
         new_state(&st, SCREEN_WIFI); st.kid_theme = 0;
         wifi_app_render(&st);
@@ -406,10 +312,6 @@ int main(int argc, char **argv) {
         zb_preview_home(&st, 0, 0);
         snprintf(path, sizeof(path), "%s/girl_01_home.ppm", outdir); finish(path);
 
-        new_state(&st, SCREEN_PET); st.kid_theme = 1;
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/girl_02_pet.ppm", outdir); finish(path);
-
         new_state(&st, SCREEN_WIFI); st.kid_theme = 1;
         wifi_app_render(&st);
         snprintf(path, sizeof(path), "%s/girl_03_wifi.ppm", outdir); finish(path);
@@ -425,7 +327,6 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(what, "v2")) {
-        pet_init();
         game_island_init();
         wakeup_init();
         screensaver_init();
@@ -433,10 +334,6 @@ int main(int argc, char **argv) {
         new_state(&st, SCREEN_HOME);
         zb_preview_home(&st, 0, 0);
         snprintf(path, sizeof(path), "%s/01_home.ppm", outdir); finish(path);
-
-        new_state(&st, SCREEN_PET);
-        pet_render(&st);
-        snprintf(path, sizeof(path), "%s/02_pet.ppm", outdir); finish(path);
 
         new_state(&st, SCREEN_GAME_ISLAND);
         game_island_render(&st);
@@ -542,6 +439,41 @@ int main(int argc, char **argv) {
             snprintf(path, sizeof(path), "%s/home_t%d_p%d.ppm", outdir, theme, pg);
             finish(path);
         }
+    }
+    if (!strcmp(what, "av")) {
+        /* 影音入口：男宝/女宝首页 + 影音页 */
+        ui_theme_apply_kid(0); gfx_build_wallpaper(0);
+        new_state(&st, SCREEN_HOME); st.kid_theme = 0;
+        zb_preview_home(&st, 0, 0);
+        snprintf(path, sizeof(path), "%s/home_boy_av.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_AV); st.kid_theme = 0;
+        av_render(&st);
+        snprintf(path, sizeof(path), "%s/av_page_boy.ppm", outdir); finish(path);
+
+        ui_theme_apply_kid(1); gfx_build_wallpaper(0);
+        new_state(&st, SCREEN_HOME); st.kid_theme = 1;
+        zb_preview_home(&st, 0, 1);
+        snprintf(path, sizeof(path), "%s/home_girl_av.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_AV); st.kid_theme = 1;
+        av_render(&st);
+        snprintf(path, sizeof(path), "%s/av_page_girl.ppm", outdir); finish(path);
+        return 0;
+    }
+    if (!strcmp(what, "display")) {
+        /* 设置子页：主题与屏幕 / 家长与电源（女宝皮肤） */
+        ui_theme_apply_kid(1); gfx_build_wallpaper(0);
+        new_state(&st, SCREEN_SETTINGS); st.kid_theme = 1;
+        settings_preview_sub(1);
+        settings_render(&st);
+        snprintf(path, sizeof(path), "%s/settings_display_girl.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_SETTINGS); st.kid_theme = 1;
+        settings_preview_sub(3);
+        settings_render(&st);
+        snprintf(path, sizeof(path), "%s/settings_parent_girl.ppm", outdir); finish(path);
+        return 0;
     }
     if (!strcmp(what, "all") || !strcmp(what, "clock")) {
         extern void zb_preview_alarm_demo(void);

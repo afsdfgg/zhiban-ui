@@ -146,7 +146,7 @@ static void show_win(AppState *st, int game_bit, const char *msg) {
         int mask = (1 << (game_bit & 7));
         if ((st->game_today_reward_mask & mask) == 0) {
             st->game_today_reward_mask |= mask;
-            pet_add_stars(1);
+            stars_add(1);
             app_save_config(st);
             snprintf(g_banner, sizeof(g_banner), "%s +1 星星！", msg);
         } else {
@@ -320,7 +320,7 @@ static void draw_gi_topbar(AppState *st, const char *title) {
     Rect sp = {626, 14, 156, 46};
     gfx_fill_round_rect(sp.x, sp.y, sp.w, sp.h, 23, kt->star_bg);
     char sb[32];
-    snprintf(sb, sizeof(sb), "星星: %d", pet_get_stars());
+    snprintf(sb, sizeof(sb), "星星: %d", stars_get());
     gfx_draw_text_centered(sp, sb, 19, kt->star_fg);
 }
 

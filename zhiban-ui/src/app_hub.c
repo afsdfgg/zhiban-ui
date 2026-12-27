@@ -91,7 +91,7 @@ void hub_render(AppState *st) {
     Rect sp = {630, 14, 152, 46};
     gfx_fill_round_rect(sp.x, sp.y, sp.w, sp.h, 23, kt->star_bg);
     char sb[32];
-    snprintf(sb, sizeof(sb), "星星: %d", pet_get_stars());
+    snprintf(sb, sizeof(sb), "星星: %d", stars_get());
     gfx_draw_text_centered(sp, sb, 19, kt->star_fg);
 
     /* 学习乐园顶栏下方：今日打卡横条 */

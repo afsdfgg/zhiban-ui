@@ -7,7 +7,6 @@ typedef struct {
     int id;
     const char *name;        /* "男宝蓝天" / "女宝粉甜" */
     const char *home_bg;     /* "home_bg.jpg" / "home_bg_girl.jpg" */
-    const char *pet_bg;      /* "pet_room.jpg" / "pet_room_girl.jpg" */
     uint16_t page_bg;
     uint16_t page_bg_bot;
     uint16_t topbar_line;
@@ -35,7 +34,6 @@ static inline const KidTheme *kid_theme_get(int kid_theme) {
         .id = 0,
         .name = "男宝蓝天",
         .home_bg = "home_bg.jpg",
-        .pet_bg = "pet_room.jpg",
         .page_bg = rgb565(242, 250, 252),        /* #F2FAFC */
         .page_bg_bot = rgb565(228, 245, 242),
         .topbar_line = rgb565(214, 236, 230),
@@ -61,7 +59,6 @@ static inline const KidTheme *kid_theme_get(int kid_theme) {
         .id = 1,
         .name = "女宝粉甜",
         .home_bg = "home_bg_girl.jpg",
-        .pet_bg = "pet_room_girl.jpg",
         .page_bg = rgb565(255, 245, 248),        /* #FFF5F8 */
         .page_bg_bot = rgb565(255, 235, 242),
         .topbar_line = rgb565(248, 212, 226),

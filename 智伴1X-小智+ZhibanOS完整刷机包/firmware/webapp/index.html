@@ -49,9 +49,9 @@ body{
 .stat .lbl{font-size:13px;font-weight:700;color:var(--ink)}
 .stat .num{font-size:28px;font-weight:800;color:var(--accent);margin:2px 0}
 .stat .tot{font-size:11px;color:var(--muted)}
-.pet-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.pet-name{font-size:19px;font-weight:800}
-.pet-tag{display:inline-block;background:#fff3c4;color:#a15c00;border-radius:99px;padding:4px 12px;font-size:13px;font-weight:700}
+.star-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.star-name{font-size:19px;font-weight:800}
+.star-tag{display:inline-block;background:#fff3c4;color:#a15c00;border-radius:99px;padding:4px 12px;font-size:13px;font-weight:700}
 .btn-row{display:flex;gap:8px;flex-wrap:wrap}
 button.btn{
   flex:1;min-width:86px;border:0;border-radius:14px;padding:11px 12px;
@@ -130,18 +130,13 @@ input[type=range]{width:100%;accent-color:var(--accent);height:6px}
   </div>
 
   <div class="card">
-    <h2>宠物养成与悬浮宠 <span class="sub" id="floatTip">桌面已开启</span></h2>
-    <div class="pet-row">
+    <h2>星星币 <span class="sub">学习打卡与游戏奖励</span></h2>
+    <div class="star-row">
       <div>
-        <div class="pet-name" id="petName">奶糖犬</div>
-        <div class="sub" id="petLv">Lv.1 · 奶糖宝宝</div>
+        <div class="star-name">宝宝星星币</div>
+        <div class="sub">识字 / 数学 / 古诗 / 英语 每答对一次 +3</div>
       </div>
-      <span class="pet-tag" id="petStars">星星币 0</span>
-    </div>
-    <div class="btn-row">
-      <button class="btn" id="btnFloatOn" onclick="kidCfg({float_pet_on:1},'已开启桌面悬浮宠物')">开启悬浮宠</button>
-      <button class="btn" id="btnFloatOff" onclick="kidCfg({float_pet_on:0},'已关闭桌面悬浮宠物')">关闭悬浮宠</button>
-      <button class="btn danger" onclick="resetPet()">重置宠物等级</button>
+      <span class="star-tag" id="starTag">星星币 0</span>
     </div>
   </div>
 
@@ -229,13 +224,7 @@ function applyStatus(d){
   $('tp').textContent=st.poem??0;$('ap').textContent='累计 '+(sa.poem??0)+' 次';
   $('te').textContent=st.english??0;$('ae').textContent='累计 '+(sa.english??0)+' 次';
 
-  $('petName').textContent=d.pet_name||'奶糖犬';
-  $('petLv').textContent='Lv.'+(d.pet_level??1)+' · '+(d.pet_title||'');
-  $('petStars').textContent='星星币 '+(d.pet_stars??0);
-  const fOn=d.float_pet_on!==0;
-  $('floatTip').textContent=fOn?'桌面悬浮已开启':'桌面悬浮已关闭';
-  $('btnFloatOn').classList.toggle('active',fOn);
-  $('btnFloatOff').classList.toggle('active',!fOn);
+  $('starTag').textContent='星星币 '+(d.stars??0);
 
   $('btnBoy').classList.toggle('active',!isGirl);
   $('btnGirl').classList.toggle('active',isGirl);
@@ -284,14 +273,6 @@ async function ctl(obj,msg){
     }
     tip('请求失败',true);
   }
-}
-async function resetPet(){
-  if(!confirm('确定把宠物重置回 Lv.1（星星币 50）吗？'))return;
-  try{
-    const d=await postJson('/api/pet_reset',{});
-    if(d&&d.ok){tip('宠物已重置为 Lv.1');await loadStatus();}
-    else tip('重置失败',true);
-  }catch(e){tip('请求失败',true)}
 }
 function fmtSize(b){
   if(b>=1048576)return(b/1048576).toFixed(1)+' MB';
