@@ -88,6 +88,12 @@
   node zhiban-ui/tools/music_hub.mjs --port 8766 --source https://lx-ms.pages.dev/src/allinone/latest.js
   ```
 
+  > 若桥自己抓不到脚本（Node 的 `fetch` 在部分网络环境对 `lx-ms.pages.dev` 会 `fetch failed` 或挂起），用系统下载器一键投喂：
+  > ```powershell
+  > pwsh zhiban-ui/tools/fetch_source.ps1 -Device http://<设备IP>:9002 -Out tools/music_source.js
+  > ```
+  > 脚本会用 `curl.exe`（回退 `Invoke-WebRequest`）取回脚本正文，`POST /api/source {"code":...}` 直接喂给桥，顺手校验平台列表与榜单；带 `-Device` 时还会把「桥地址 + 音源链接」写进设备配置。加 `-File 本地脚本.js` 可完全离线复用。
+
 - **设备端配置**：影音 → 音乐 → 右上「音乐源」→ 手机扫码打开 `http://<设备IP>:9002/music`，填 ① 桥地址 `http://<电脑局域网IP>:8766` ② 音源脚本链接，点「保存并加载」；页面下半部分能直接预览 热门 / 发现 / 推荐 三个榜单并点播。
 - **屏幕上的三页**：热门 = 音乐源热歌榜；发现 = 本地歌单（上传/推送的 MP3 都在这）；推荐 = 飙升榜，右上「助眠」进白噪音面板。点任意一首 → 设备经桥下载到 `/mnt/udisk/music/hub_<id>.mp3` → 自动进全屏播放（黑胶 / 频谱 / 声波 / 纯享歌词），点屏幕退回列表。
 - **桥的接口**：
