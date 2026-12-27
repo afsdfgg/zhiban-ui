@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -678,6 +679,133 @@ static void handle_music_playboard(int cfd, const char *body, AppState *st) {
                                       : "{\"ok\":false,\"error\":\"索引无效或正在缓冲\"}");
 }
 
+/* 搜索要访问桥（网络请求），放到后台线程，避免卡住 UI —— web 请求是在主循环里同步处理的。
+   协议：第一次请求立即回 {"pending":1} 并开始搜；客户端稍后再请求同一个 q 就能拿到结果。 */
+static pthread_mutex_t g_srch_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_srch_q[160] = "";
+static HubItem g_srch_items[HUB_MAX_ITEMS];
+static int g_srch_count = -1;   /* -1=还没结果 0=完成但为空 >0=条数 */
+static int g_srch_busy = 0;
+
+static void *srch_thread(void *arg) {
+    (void)arg;
+    char q[160];
+    pthread_mutex_lock(&g_srch_lock);
+    snprintf(q, sizeof(q), "%s", g_srch_q);
+    pthread_mutex_unlock(&g_srch_lock);
+
+    HubItem tmp[HUB_MAX_ITEMS];
+    int n = hub_search(q, tmp, HUB_MAX_ITEMS);
+
+    pthread_mutex_lock(&g_srch_lock);
+    if (n > 0) memcpy(g_srch_items, tmp, sizeof(HubItem) * (size_t)n);
+    g_srch_count = (n > 0) ? n : 0;
+    g_srch_busy = 0;
+    pthread_mutex_unlock(&g_srch_lock);
+    return NULL;
+}
+
+static void send_search_result(int cfd, const char *q, int pending) {
+    size_t cap = 2048 + (size_t)HUB_MAX_ITEMS * 900;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { send_json(cfd, 500, "{\"ok\":false}"); return; }
+    char qe[480];
+    json_escape(q, qe, sizeof(qe));
+
+    pthread_mutex_lock(&g_srch_lock);
+    int n = g_srch_count;
+    size_t used = 0;
+    if (pending) {
+        used += (size_t)snprintf(buf, cap, "{\"ok\":true,\"pending\":1,\"q\":\"%s\",\"count\":0,\"items\":[", qe);
+        snprintf(buf + used, cap - used, "]}");
+    } else {
+        used += (size_t)snprintf(buf + used, cap - used,
+                                 "{\"ok\":true,\"pending\":0,\"q\":\"%s\",\"count\":%d,\"items\":[",
+                                 qe, n > 0 ? n : 0);
+        for (int i = 0; i < n; i++) {
+            char t[640], a[320];
+            json_escape(g_srch_items[i].title, t, sizeof(t));
+            json_escape(g_srch_items[i].artist, a, sizeof(a));
+            used += (size_t)snprintf(buf + used, cap - used,
+                                     "%s{\"i\":%d,\"title\":\"%s\",\"artist\":\"%s\",\"source\":\"%s\",\"key\":\"%s\"}",
+                                     i ? "," : "", i, t, a, g_srch_items[i].source, g_srch_items[i].key);
+        }
+        snprintf(buf + used, cap - used, "]}");
+    }
+    pthread_mutex_unlock(&g_srch_lock);
+
+    send_json(cfd, 200, buf);
+    free(buf);
+}
+
+/* 搜索音乐源（小智 / 手机页共用；设备把请求转发给桥，桥再问音源/网易） */
+static void handle_music_search(int cfd, const char *query) {
+    char q[160] = "", enc[320] = "";
+    const char *qq = strstr(query ? query : "", "q=");
+    if (qq) {
+        qq += 2;
+        size_t i = 0;
+        while (qq[i] && qq[i] != '&' && i + 1 < sizeof(enc)) { enc[i] = qq[i]; i++; }
+        enc[i] = '\0';
+        url_decode(enc, q, sizeof(q));
+    }
+    if (!q[0]) { send_json(cfd, 400, "{\"ok\":false,\"error\":\"缺少 q\"}"); return; }
+
+    int start = 0, same = 0;
+    pthread_mutex_lock(&g_srch_lock);
+    same = (strcmp(g_srch_q, q) == 0);
+    int busy = g_srch_busy;
+    int done = same && !busy && g_srch_count >= 0;
+    if (!same || (!busy && g_srch_count < 0)) {
+        snprintf(g_srch_q, sizeof(g_srch_q), "%s", q);
+        g_srch_count = -1;
+        g_srch_busy = 1;
+        start = 1;
+    }
+    pthread_mutex_unlock(&g_srch_lock);
+
+    if (start) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, srch_thread, NULL) == 0) pthread_detach(th);
+        else {
+            pthread_mutex_lock(&g_srch_lock);
+            g_srch_busy = 0;
+            g_srch_count = 0;
+            pthread_mutex_unlock(&g_srch_lock);
+        }
+        send_search_result(cfd, q, 1);
+        return;
+    }
+    if (done) { send_search_result(cfd, q, 0); return; }
+    send_search_result(cfd, q, 1);
+}
+
+/* 按 平台+key 直接点播（小智/手机页搜索出结果后播放，不必先落到榜单列表） */
+static void handle_music_playkey(int cfd, const char *body, AppState *st) {
+    char src[16] = "wy", key[64] = "", title[96] = "", artist[64] = "";
+    json_get_str(body, "source", src, sizeof(src));
+    if (!json_get_str(body, "key", key, sizeof(key)) || !key[0]) {
+        send_json(cfd, 400, "{\"ok\":false,\"error\":\"缺少 key\"}");
+        return;
+    }
+    json_get_str(body, "title", title, sizeof(title));
+    json_get_str(body, "artist", artist, sizeof(artist));
+    int ok = zen_play_hub_key(src, key, title, artist);
+    if (ok && st) {
+        st->back_screen = SCREEN_AV;
+        st->screen = SCREEN_AUDIO_ZEN;
+        st->need_redraw = 1;
+    }
+    char t[320], a[320], resp[768];
+    json_escape(title, t, sizeof(t));
+    json_escape(artist, a, sizeof(a));
+    snprintf(resp, sizeof(resp),
+             "{\"ok\":%s,\"title\":\"%s\",\"artist\":\"%s\",\"msg\":\"%s\"}",
+             ok ? "true" : "false", t, a,
+             ok ? "缓冲并播放中" : "点播失败：先配置音乐源桥，或桥正在缓冲");
+    send_json(cfd, ok ? 200 : 400, resp);
+}
+
 static void music_target_dir(char *out, size_t cap) {
     mkdir("/mnt/udisk/music", 0755);
     if (access("/mnt/udisk/music", W_OK) == 0) {
@@ -843,17 +971,21 @@ static void handle_music_page(int cfd) {
         "<input id=src type=text placeholder=\"https://lx-ms.pages.dev/src/allinone/latest.js\">"
         "<button onclick=\"save()\">保存并加载</button>"
         "<div class=tip id=st>读取中…</div></div>"
-        "<div class=card><b>③ 榜单预览（设备「热门 / 推荐」用的就是这里）</b>"
+        "<div class=card><b>③ 搜索音乐源（小智语音点歌走的也是这条路）</b>"
+        "<input id=q type=text placeholder=\"歌名或歌手，例如 起风了\">"
+        "<button onclick=\"srch(0)\">搜索</button><button class=gray onclick=\"srch(1)\">搜第一首直接播</button>"
+        "<div id=slist class=tip></div></div>"
+        "<div class=card><b>④ 榜单预览（设备「热门 / 推荐」用的就是这里）</b>"
         "<div class=tabs><button class=\"gray on\" id=t_hot onclick=\"tab('hot')\">热门</button>"
         "<button class=gray id=t_discover onclick=\"tab('discover')\">发现</button>"
         "<button class=gray id=t_recommend onclick=\"tab('recommend')\">推荐</button></div>"
         "<div id=list class=tip>加载中…</div></div>"
-        "<div class=card><b>④ 播放控制</b><br>"
+        "<div class=card><b>⑤ 播放控制</b><br>"
         "<button onclick=\"ctl('toggle')\">播放/暂停</button>"
         "<button class=gray onclick=\"ctl('prev')\">上一首</button>"
         "<button class=gray onclick=\"ctl('next')\">下一首</button>"
         "<div class=tip>点歌后设备会缓冲下载再播放；小智也能语音点歌。</div></div>"
-        "<div class=card><b>⑤ 上传本地 MP3（没有音乐源时的兜底）</b><br>"
+        "<div class=card><b>⑥ 上传本地 MP3（没有音乐源时的兜底）</b><br>"
         "<input id=f type=file accept=\"audio/*\" style=\"margin-top:10px\"><br>"
         "<button class=gray onclick=\"up()\">上传到设备</button></div>"
         "<script>"
@@ -879,6 +1011,20 @@ static void handle_music_page(int cfd) {
         ".catch(function(){listEl.textContent='读取失败，检查桥是否在线'})}"
         "async function pb(i){try{await fetch('/api/music/playboard',{method:'POST',"
         "body:JSON.stringify({board:cur,idx:i})});}catch(e){}}"
+        "async function pk(it){try{await fetch('/api/music/playkey',{method:'POST',"
+        "body:JSON.stringify({source:it.source||'wy',key:it.key,title:it.title,artist:it.artist})});}catch(e){}}"
+        "async function srch(play){var q=document.getElementById('q').value.trim();"
+        "if(!q){alert('请输入歌名或歌手');return}var el=document.getElementById('slist');el.textContent='搜索中…';"
+        "var d=null;for(var k=0;k<30;k++){try{d=await (await fetch('/api/music/search?q='+encodeURIComponent(q))).json()}"
+        "catch(e){el.textContent='搜索失败，检查桥是否在线';return}"
+        "if(d&&d.pending){await new Promise(function(r){setTimeout(r,400)});continue}break}"
+        "if(!d||d.pending){el.textContent='搜索超时：桥离线或音源响应太慢';return}"
+        "if(!d.items||!d.items.length){el.textContent='没找到「'+q+'」，换个关键词试试';return}"
+        "if(play){await pk(d.items[0]);el.textContent='正在缓冲播放：'+d.items[0].title+(d.items[0].artist?' - '+d.items[0].artist:'');return}"
+        "el.innerHTML='';d.items.forEach(function(it){var row=document.createElement('div');row.className='row';"
+        "var s=document.createElement('span');s.textContent=(it.i+1)+'. '+it.title+(it.artist?' - '+it.artist:'');"
+        "var b=document.createElement('button');b.className='gray';b.textContent='播放';"
+        "b.onclick=function(){pk(it)};row.appendChild(s);row.appendChild(b);el.appendChild(row)})}"
         "async function ctl(a){try{await fetch('/api/music/control',{method:'POST',body:JSON.stringify({action:a})});}"
         "catch(e){}}"
         "async function up(){var f=document.getElementById('f').files[0];if(!f){alert('请选择 mp3 文件');return}"
@@ -1039,6 +1185,7 @@ static int handle_client(int cfd, AppState *st) {
         else if (strcmp(target, "/api/music/list") == 0) handle_music_list(cfd, st);
         else if (strcmp(target, "/api/music/source") == 0) handle_music_source(cfd);
         else if (strcmp(target, "/api/music/board") == 0) handle_music_board(cfd, qs ? qs : "");
+        else if (strcmp(target, "/api/music/search") == 0) handle_music_search(cfd, qs ? qs : "");
         else if (strcmp(target, "/api/config") == 0) handle_config_get(cfd, qs ? qs : "");
         else if (strcmp(target, "/api/files") == 0) handle_files_list(cfd, qs ? qs : "");
         else send_json(cfd, 404, "{\"ok\":false,\"error\":\"not found\"}");
@@ -1049,6 +1196,7 @@ static int handle_client(int cfd, AppState *st) {
         else if (strcmp(target, "/api/music/push") == 0) handle_music_push(cfd, body, st);
         else if (strcmp(target, "/api/music/source") == 0) handle_music_source_set(cfd, body, st);
         else if (strcmp(target, "/api/music/playboard") == 0) handle_music_playboard(cfd, body, st);
+        else if (strcmp(target, "/api/music/playkey") == 0) handle_music_playkey(cfd, body, st);
         else if (strcmp(target, "/api/control") == 0) deferred = handle_control(cfd, body, st);
         else if (strcmp(target, "/api/action") == 0) deferred = handle_action(cfd, body, st);
         else if (strcmp(target, "/api/config") == 0) handle_config_post(cfd, qs ? qs : "", body, blen, st);

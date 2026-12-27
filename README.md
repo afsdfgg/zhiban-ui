@@ -113,19 +113,33 @@
   | --- | --- |
   | `GET /api/music/source` / `POST /api/music/source` `{"hub":"...","src":"..."}` | 读取 / 保存音乐源与桥地址（保存时会同步通知桥加载音源） |
   | `GET /api/music/board?board=hot\|discover\|recommend` | 榜单 JSON（桥离线时回落到本地缓存） |
+  | `GET /api/music/search?q=关键词` | 搜索音乐源（异步：首次回 `pending:1`，稍后再请求同一关键词拿结果） |
+  | `POST /api/music/playkey` `{"source":"wy","key":"...","title":"...","artist":"..."}` | 按平台 + key 直接点播（小智 / 手机搜索后播放） |
   | `POST /api/music/playboard` `{"board":"hot","idx":0}` | 榜单点播（缓冲后自动播放） |
   | `GET /api/music/status` / `GET /api/music/list` | 当前是否在播 / 本地歌单 |
   | `POST /api/music/play` `{"q":"歌名"}` 或 `{"idx":0}` | 本地歌名模糊点播 / 按序号播放 |
   | `POST /api/music/control` `{"action":"pause\|play\|toggle\|next\|prev\|stop"}` | 播放控制 |
   | `POST /api/music/push` `{"url":"http://.../a.mp3"}` | 直链下载入库（≤32MB，兜底用） |
 
-- **小智语音点歌**：桥 `zhiban-ui/tools/mcp_music_bridge.py`（纯标准库）提供 `play_music` / `list_music` / `music_control` 三个 MCP 工具：
+- **小智语音点歌（能直接查找并播放音乐源里的歌）**：桥 `zhiban-ui/tools/mcp_music_bridge.py`（纯标准库）：
 
   ```bash
   python3 mcp_music_bridge.py --device 192.168.1.23 --port 8765
   ```
 
-  暴露到公网后填入小智控制台「配置智能体角色 → MCP 设置」，说「小智，放一首小星星」即可。
+  暴露到公网后填入小智控制台「配置智能体角色 → MCP 设置」，就能说「小智，放一首起风了」「换首周杰伦的」「放热门榜第三首」。七个工具：
+
+  | 工具 | 作用 |
+  | --- | --- |
+  | `search_music(query, play=true, limit=8)` | **在音乐源里搜歌并直接播第一首**（`play=false` 只返回候选，语音里说「放第三首」再走 `play_source`） |
+  | `play_board(board, index)` | 播榜单第 N 首（`hot` 热门 / `discover` 发现 / `recommend` 推荐，从 1 开始） |
+  | `list_board(board, limit)` | 看榜单里有什么，回答「现在流行什么歌」 |
+  | `play_source(source, key, title)` | 按平台 + key 精确点播（key 来自搜索结果） |
+  | `play_music(query)` | 只在设备本地歌单找（音乐源没配时兜底） |
+  | `list_music(limit)` / `music_control(action)` | 看本地歌单 / 播放控制 |
+
+  链路：小智 → MCP 桥 → 设备 `:9002` →（设备转发）音乐源桥 `music_hub.mjs` → 取链下载 → 设备本地播放。**搜索在设备端是异步的**（先回 `pending`，MCP 桥再轮询同一关键词拿结果），所以语音点歌时屏幕不会卡住。
+
 - **本地命令通道（无网也能用）**：`/tmp/zb_ui_cmd.json` 每 300ms 被主循环消费一次，`{"cmd":"music_play","q":"小星星"}`、`{"cmd":"music_control","q":"next"}`、`{"cmd":"music_tab","tab":1}`、`{"cmd":"screen","to":"files"}`；语音会话进行中点歌会自动排队，等这轮对话说完再开始播，避免抢音频。
 
 ---

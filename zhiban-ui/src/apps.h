@@ -170,6 +170,9 @@ int  zen_now_title(char *out, size_t cap);
 int  zen_song_at(int idx, char *title, size_t cap, char *path, size_t pcap);
 int  zen_control(const char *action); /* play/pause/toggle/next/prev/stop */
 int  zen_play_board_item(int tab, int idx); /* 音乐源榜单点播：tab 0=热门 2=推荐，1=已开始下载 */
+int  zen_play_hub_key(const char *source, const char *key, const char *title, const char *artist);
+/* 音乐源单曲点播（小智 / 手机页搜索后播）：1=已开始缓冲或直接播放 0=失败 */
+void zen_set_now_meta(const char *title, const char *artist); /* 覆盖当前歌曲显示标题（音乐源文件名不好看） */
 /* Ambient fullscreen: controls hide after 5s of no touch while playing */
 int  zen_fullscreen_active(void);
 void zen_exit_fullscreen(void);

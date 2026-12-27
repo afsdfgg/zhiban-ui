@@ -1056,6 +1056,21 @@ int zen_now_title(char *out, size_t cap) {
     return out[0] ? 1 : 0;
 }
 
+/* 音乐源歌曲的文件名是 hub_<key>.mp3，播放后用它把标题改成「歌名 · 歌手」 */
+void zen_set_now_meta(const char *title, const char *artist) {
+    if (!title || !title[0]) return;
+    pthread_mutex_lock(&g_zlock);
+    if (g_song_count > 0 && g_song_idx >= 0 && g_song_idx < g_song_count) {
+        if (artist && artist[0])
+            snprintf(g_songs[g_song_idx].title, sizeof(g_songs[g_song_idx].title),
+                     "%s · %s", title, artist);
+        else
+            snprintf(g_songs[g_song_idx].title, sizeof(g_songs[g_song_idx].title), "%s", title);
+        g_lrc_dirty = 1;
+    }
+    pthread_mutex_unlock(&g_zlock);
+}
+
 int zen_song_at(int idx, char *title, size_t cap, char *path, size_t pcap) {
     if (title && cap) title[0] = '\0';
     if (path && pcap) path[0] = '\0';
@@ -1085,6 +1100,8 @@ static char g_dl_path[256] = "";
 static volatile int g_dl_done = 0;
 static char g_dl_done_path[256] = "";
 static char g_play_key[64] = "";   /* 最近一次从音乐源点播的歌曲 key（列表高亮用） */
+static char g_play_title[96] = ""; /* 最近一次点播的歌名（下载完成后覆盖文件名标题） */
+static char g_play_artist[64] = "";
 
 /* 是否真有用户歌曲（只有内置示例音频时不算） */
 static int zen_has_real_songs(void) {
@@ -1130,19 +1147,20 @@ static void *board_dl_thread(void *arg) {
     return NULL;
 }
 
-/* 播放音乐源里的一首歌：先下载到本地（设备只播本地文件），再交给播放器 */
-static int board_play(int tab, int idx) {
-    int n = *board_count_ref(tab);
-    if (idx < 0 || idx >= n || g_dl_busy) return 0;
-    HubItem *it = board_items(tab);
+/* 播放音乐源里的一首歌：先下载到本地（设备只播本地文件），再交给播放器。
+   榜单点播与小智/手机按 source+key 点播都走这里。 */
+static int hub_play_item(const HubItem *it) {
+    if (!it || !it->key[0] || g_dl_busy) return 0;
     char url[512];
-    if (hub_stream_url(&it[idx], url, sizeof(url)) != 0) {
+    if (hub_stream_url(it, url, sizeof(url)) != 0) {
         snprintf(g_dl_msg, sizeof(g_dl_msg), "还没配置音乐源桥地址");
         return 0;
     }
-    snprintf(g_dl_path, sizeof(g_dl_path), "/mnt/udisk/music/hub_%s.mp3", it[idx].key);
-    snprintf(g_dl_msg, sizeof(g_dl_msg), "正在缓冲：%s", it[idx].title);
-    snprintf(g_play_key, sizeof(g_play_key), "%s", it[idx].key);
+    snprintf(g_dl_path, sizeof(g_dl_path), "/mnt/udisk/music/hub_%s.mp3", it->key);
+    snprintf(g_dl_msg, sizeof(g_dl_msg), "正在缓冲：%s", it->title[0] ? it->title : it->key);
+    snprintf(g_play_key, sizeof(g_play_key), "%s", it->key);
+    snprintf(g_play_title, sizeof(g_play_title), "%s", it->title);
+    snprintf(g_play_artist, sizeof(g_play_artist), "%s", it->artist);
     g_dl_done = 0;
 
     /* 已经下载过且文件有效，直接播放 */
@@ -1151,6 +1169,7 @@ static int board_play(int tab, int idx) {
         char keep[256];
         snprintf(keep, sizeof(keep), "%s", g_dl_path);
         zen_play_file(keep);
+        zen_set_now_meta(g_play_title, g_play_artist);
         g_fs = 1;
         g_last_touch_ms = 0;
         return 1;
@@ -1168,6 +1187,24 @@ static int board_play(int tab, int idx) {
         return 0;
     }
     return 1;
+}
+
+static int board_play(int tab, int idx) {
+    int n = *board_count_ref(tab);
+    if (idx < 0 || idx >= n) return 0;
+    return hub_play_item(&board_items(tab)[idx]);
+}
+
+/* 小智 / 手机页按平台 + key 直接点播（不需要先进榜单列表） */
+int zen_play_hub_key(const char *source, const char *key, const char *title, const char *artist) {
+    if (!key || !key[0]) return 0;
+    HubItem it;
+    memset(&it, 0, sizeof(it));
+    snprintf(it.source, sizeof(it.source), "%s", (source && source[0]) ? source : "wy");
+    snprintf(it.key, sizeof(it.key), "%s", key);
+    if (title) snprintf(it.title, sizeof(it.title), "%s", title);
+    if (artist) snprintf(it.artist, sizeof(it.artist), "%s", artist);
+    return hub_play_item(&it);
 }
 
 void zen_open(int tab) {
@@ -1539,6 +1576,7 @@ void zen_tick(AppState *st) {
         char p[256];
         snprintf(p, sizeof(p), "%s", g_dl_path);
         zen_play_file(p);
+        zen_set_now_meta(g_play_title, g_play_artist);
         g_fs = 1;
         g_fs_enter_ms = st->now_ms;
         g_last_touch_ms = st->now_ms;
