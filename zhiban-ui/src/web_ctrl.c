@@ -968,7 +968,7 @@ static void handle_music_page(int cfd) {
         "<div class=card><b>① 桥地址（电脑/NAS 上跑 music_hub.mjs）</b>"
         "<input id=hub type=text placeholder=\"http://192.168.1.5:8766\">"
         "<b>② 音乐源脚本链接（LX 音源）</b>"
-        "<input id=src type=text placeholder=\"https://lx-ms.pages.dev/src/allinone/latest.js\">"
+        "<input id=src type=text placeholder=\"https://lx-ms.paXXXXXX\">"
         "<button onclick=\"save()\">保存并加载</button>"
         "<div class=tip id=st>读取中…</div></div>"
         "<div class=card><b>③ 搜索音乐源（小智语音点歌走的也是这条路）</b>"

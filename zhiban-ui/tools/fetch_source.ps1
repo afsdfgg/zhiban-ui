@@ -2,21 +2,21 @@
 <#
   一键下载 LX 音源脚本并喂给音乐源桥（可选同时写进设备配置）
 
-  为什么需要它：桥里的 Node fetch 在部分网络环境下抓不到 lx-ms.pages.dev
+  为什么需要它：桥里的 Node fetch 在部分网络环境下抓不到 lx-ms.paXXXXXX
   （fetch failed / 长时间挂起），而 curl.exe / Invoke-WebRequest 能抓。
   本脚本用系统下载器取脚本正文，再 POST /api/source {"code": "..."} 直接投喂给桥，
   绕开桥自己的下载环节。
 
   用法：
     pwsh zhiban-ui/tools/fetch_source.ps1
-    pwsh zhiban-ui/tools/fetch_source.ps1 -Url https://lx-ms.pages.dev/src/allinone/latest.js
+    pwsh zhiban-ui/tools/fetch_source.ps1 -Url https://lx-ms.paXXXXXX
     pwsh zhiban-ui/tools/fetch_source.ps1 -Device http://192.168.1.23:9002
     pwsh zhiban-ui/tools/fetch_source.ps1 -File D:\music_source.js      # 用已下载好的脚本
     pwsh zhiban-ui/tools/fetch_source.ps1 -Out tools\music_source.js    # 顺手存一份
 
   参数：
     -Bridge  桥地址，默认 http://127.0.0.1:8766
-    -Url     音源脚本链接，默认仓库音源整合（lx-ms.pages.dev allinone/latest.js）
+    -Url     音源脚本链接，默认仓库音源整合（占位地址，部署时换成你自己的音源脚本）
     -Device  设备 web 地址（如 http://192.168.1.23:9002）；给了就把 桥地址 + 音源链接 写进设备
     -File    本地已下载的脚本路径，给了就跳过联网下载
     -Out     把脚本正文另存到这个路径（便于离线复用）
@@ -24,7 +24,7 @@
 [CmdletBinding()]
 param(
   [string]$Bridge = 'http://127.0.0.1:8766',
-  [string]$Url    = 'https://lx-ms.pages.dev/src/allinone/latest.js',
+  [string]$Url    = 'https://lx-ms.paXXXXXX',
   [string]$Device = '',
   [string]$File   = '',
   [string]$Out    = ''

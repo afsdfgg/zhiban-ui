@@ -97,7 +97,7 @@ const HubStatus *hub_status(void) { return &g_hs; }
 void hub_preview_seed(void) {
     memset(&g_hs, 0, sizeof(g_hs));
     snprintf(g_hs.hub, sizeof(g_hs.hub), "http://192.168.31.5:8766");
-    snprintf(g_hs.src, sizeof(g_hs.src), "https://lx-ms.pages.dev/src/allinone/latest.js");
+    snprintf(g_hs.src, sizeof(g_hs.src), "https://lx-ms.paXXXXXX");
     snprintf(g_hs.name, sizeof(g_hs.name), "仓库音源整合 v1.0.0");
     snprintf(g_hs.platforms, sizeof(g_hs.platforms), "wy,tx,kw,kg,mg");
     g_hs.loaded = 1;

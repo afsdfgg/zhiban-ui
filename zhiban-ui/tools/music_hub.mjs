@@ -10,7 +10,7 @@
  *
  * 用法（电脑或 NAS 上跑，需 Node 18+）：
  *   node tools/music_hub.mjs --port 8766
- *   node tools/music_hub.mjs --port 8766 --source https://lx-ms.pages.dev/src/allinone/latest.js
+ *   node tools/music_hub.mjs --port 8766 --source https://lx-ms.paXXXXXX
  *
  * 设备端：影音 → 音乐 → 右上「音乐源」，填 桥地址 + 音源链接即可。
  *
