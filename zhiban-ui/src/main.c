@@ -345,6 +345,7 @@ void app_sync_time_async(void) {
 int app_handle_back_to_home(AppState *st) {
     if (st->screen != SCREEN_HOME) {
         st->screen = SCREEN_HOME;
+        st->back_screen = SCREEN_HOME;
         st->need_redraw = 1;
         return 1;
     }
@@ -637,12 +638,14 @@ int app_handle_topbar_tap(AppState *st, int x, int y, int is_subpage) {
     get_topbar_buttons(is_subpage, &b_back, &b_bright);
 
     if (is_subpage && x < 80 && y < TOPBAR_H) {
-        st->screen = SCREEN_HOME;
+        st->screen = st->back_screen;
+        st->back_screen = SCREEN_HOME;
         st->need_redraw = 1;
         return 1;
     }
     if (is_subpage && rect_contains_pad(b_back, x, y, 10)) {
-        st->screen = SCREEN_HOME;
+        st->screen = st->back_screen;
+        st->back_screen = SCREEN_HOME;
         st->need_redraw = 1;
         return 1;
     }
@@ -1099,7 +1102,7 @@ typedef struct {
 #define KIDS_TILE_COUNT 6
 
 static const KidsTileDef g_kids_tiles[KIDS_TILE_COUNT] = {
-    {SCREEN_AV,          "影音", "音乐 · 视频",    "ic_av.png",       rgb565(122, 132, 255)},
+    {SCREEN_AV,          "影音", "音乐 · 储存卡", "ic_av.png",       rgb565(122, 132, 255)},
     {SCREEN_HUB_LEARN,   "学习", "识字 · 古诗 · 绘本", "ic_learn.png",    rgb565(72, 178, 252)},
     {SCREEN_GAME_ISLAND, "游戏", "益智游戏 · 赢星星",  "ic_game.png",     rgb565(255, 114, 152)},
     {SCREEN_HUB_AUDIO,   "听读", "100首儿歌 · 电台",   "ic_audio.png",    rgb565(152, 118, 252)},
@@ -1537,6 +1540,7 @@ int main(int argc, char **argv) {
 
         app_apply_pending_tz();
         web_ctrl_tick(&st);
+        zb_cmd_tick(&st);
         notify_bg_tick(&st);
         sysmon_bg_tick(&st);
         weather_tick(&st);

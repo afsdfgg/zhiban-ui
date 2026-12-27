@@ -1,3 +1,7 @@
+/* strcasestr：musl 需要 _GNU_SOURCE 才会声明 */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "net_http.h"
 
 #include <arpa/inet.h>
@@ -288,4 +292,125 @@ int http_post_raw(const char *url, const char *content_type, const void *body,
     }
     free(raw);
     return status;
+}
+
+/* 流式下载 http:// 直链到文件（用于手机端「推送音乐直链」）。
+ * 返回 0 成功；-1 参数/协议错误；-2 DNS；-3 响应异常或头部超限；-4 连接失败；
+ * -5 本地写入失败；-6 超过大小上限；-7 服务器返回 chunked（不支持，请改用上传） */
+int http_download_file(const char *url, const char *dest_path, size_t max_bytes) {
+    if (!url || !dest_path || strncmp(url, "http://", 7) != 0) return -1;
+
+    char host[128], port[16], path[384];
+    if (parse_url(url, host, sizeof(host), port, sizeof(port), path, sizeof(path)) != 0) {
+        return -1;
+    }
+
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) {
+        return -2;
+    }
+
+    int sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (sock < 0) {
+        freeaddrinfo(res);
+        return -4;
+    }
+
+    struct timeval tv = {20, 0};
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    int flags = fcntl(sock, F_GETFL, 0);
+    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    int rc = connect(sock, res->ai_addr, res->ai_addrlen);
+    if (rc < 0 && errno == EINPROGRESS) {
+        struct pollfd pfd = {sock, POLLOUT, 0};
+        if (poll(&pfd, 1, 5000) > 0) {
+            int err = 0;
+            socklen_t el = sizeof(err);
+            getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &el);
+            rc = (err == 0) ? 0 : -1;
+        } else {
+            rc = -1;
+        }
+    }
+    freeaddrinfo(res);
+    if (rc != 0) {
+        close(sock);
+        return -4;
+    }
+    fcntl(sock, F_SETFL, flags);
+
+    char req[640];
+    int req_len = snprintf(req, sizeof(req),
+        "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: ZhibanOS/2.0\r\n"
+        "Accept: audio/*,*/*\r\nConnection: close\r\n\r\n", path, host);
+    size_t hsent = 0;
+    while (hsent < (size_t)req_len) {
+        ssize_t n = send(sock, req + hsent, (size_t)req_len - hsent, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            close(sock);
+            return -4;
+        }
+        hsent += (size_t)n;
+    }
+
+    uint8_t buf[8192];
+    char head[4096];
+    int hlen = 0;
+    int header_done = 0;
+    int status = 0;
+    size_t total = 0;
+    FILE *f = NULL;
+    int ret = 0;
+
+    for (;;) {
+        ssize_t n = recv(sock, buf, sizeof(buf), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+
+        if (!header_done) {
+            if (hlen + (int)n >= (int)sizeof(head)) { ret = -3; break; }
+            memcpy(head + hlen, buf, (size_t)n);
+            hlen += (int)n;
+            head[hlen] = '\0';
+            char *sep = strstr(head, "\r\n\r\n");
+            if (!sep) continue;
+            char *sp = strchr(head, ' ');
+            status = sp ? atoi(sp + 1) : 0;
+            if (status != 200 && status != 206) { ret = -3; break; }
+            if (strcasestr(head, "chunked")) { ret = -7; break; }
+            char *cl = strcasestr(head, "Content-Length:");
+            if (cl) {
+                size_t declared = (size_t)strtoul(cl + 15, NULL, 10);
+                if (declared > 0 && declared > max_bytes) { ret = -6; break; }
+            }
+            f = fopen(dest_path, "wb");
+            if (!f) { ret = -5; break; }
+            size_t hdr_len = (size_t)(sep - head) + 4;
+            size_t body = (size_t)hlen - hdr_len;
+            if (body > 0) {
+                if (total + body > max_bytes) { ret = -6; break; }
+                if (fwrite(head + hdr_len, 1, body, f) != body) { ret = -5; break; }
+                total += body;
+            }
+            header_done = 1;
+        } else {
+            if (total + (size_t)n > max_bytes) { ret = -6; break; }
+            if (fwrite(buf, 1, (size_t)n, f) != (size_t)n) { ret = -5; break; }
+            total += (size_t)n;
+        }
+    }
+    close(sock);
+    if (f) {
+        if (ret == 0 && fflush(f) != 0) ret = -5;
+        if (fclose(f) != 0 && ret == 0) ret = -5;
+    }
+    if (ret == 0 && (!header_done || total == 0)) ret = -3;
+    if (ret != 0) unlink(dest_path);
+    return ret;
 }

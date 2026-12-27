@@ -57,6 +57,7 @@ typedef enum {
 
 typedef struct {
     ScreenId screen;
+    ScreenId back_screen; /* 子页左上角返回目标，默认 SCREEN_HOME */
     int home_page;       /* 0..2 */
     int wallpaper_theme; /* 0..3 */
     int kid_theme;             /* 0=男宝蓝天版, 1=女宝粉甜版 */
@@ -161,6 +162,13 @@ void zen_pause_if_playing(void);
 int  zen_is_playing(void);
 void zen_play_file(const char *path);
 void zen_reload(void);
+/* 影音入口与语音/手机端点歌通道（详见 README「影音」章节） */
+void zen_open(int tab); /* 打开播放器并定位到 tab: 0=播放, 1=歌单, 2=白噪音 */
+int  zen_song_count(void);
+int  zen_play_query(const char *q, char *title_out, size_t cap); /* 1=已开始播放 0=没找到 -1=参数错 */
+int  zen_now_title(char *out, size_t cap);
+int  zen_song_at(int idx, char *title, size_t cap, char *path, size_t pcap);
+int  zen_control(const char *action); /* play/pause/toggle/next/prev/stop */
 /* Ambient fullscreen: controls hide after 5s of no touch while playing */
 int  zen_fullscreen_active(void);
 void zen_exit_fullscreen(void);
@@ -311,6 +319,8 @@ void settings_set_autostart(int enable);
 void web_ctrl_init(void);
 void web_ctrl_shutdown(void);
 void web_ctrl_tick(AppState *st);
+/* 小智 / 外部脚本 → UI 的命令通道：轮询 /tmp/zb_ui_cmd.json */
+void zb_cmd_tick(AppState *st);
 void notify_add_external(const char *title, const char *body, AppState *st);
 
 /* 20. Wi-Fi Settings (paginated scan + on-screen full keyboard) */

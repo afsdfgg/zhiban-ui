@@ -441,7 +441,9 @@ int main(int argc, char **argv) {
         }
     }
     if (!strcmp(what, "av")) {
-        /* 影音入口：男宝/女宝首页 + 影音页 */
+        /* 影音入口：男宝/女宝首页 + 影音页 + 音乐歌单 / 扫码推歌浮层 */
+        extern void zb_preview_zen_tab(int tab);
+        extern void zb_preview_zen_qr(int on);
         ui_theme_apply_kid(0); gfx_build_wallpaper(0);
         new_state(&st, SCREEN_HOME); st.kid_theme = 0;
         zb_preview_home(&st, 0, 0);
@@ -451,6 +453,18 @@ int main(int argc, char **argv) {
         av_render(&st);
         snprintf(path, sizeof(path), "%s/av_page_boy.ppm", outdir); finish(path);
 
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 0;
+        zen_open(1);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_list_boy.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 0;
+        zb_preview_zen_tab(1);
+        zb_preview_zen_qr(1);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_qr_boy.ppm", outdir); finish(path);
+        zb_preview_zen_qr(0);
+
         ui_theme_apply_kid(1); gfx_build_wallpaper(0);
         new_state(&st, SCREEN_HOME); st.kid_theme = 1;
         zb_preview_home(&st, 0, 1);
@@ -459,6 +473,11 @@ int main(int argc, char **argv) {
         new_state(&st, SCREEN_AV); st.kid_theme = 1;
         av_render(&st);
         snprintf(path, sizeof(path), "%s/av_page_girl.ppm", outdir); finish(path);
+
+        new_state(&st, SCREEN_AUDIO_ZEN); st.kid_theme = 1;
+        zen_open(1);
+        zen_render(&st);
+        snprintf(path, sizeof(path), "%s/music_list_girl.ppm", outdir); finish(path);
         return 0;
     }
     if (!strcmp(what, "display")) {

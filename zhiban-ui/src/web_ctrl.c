@@ -1,4 +1,5 @@
 #include "apps.h"
+#include "net_http.h"
 #include "voice_hud.h"
 
 #include <arpa/inet.h>
@@ -588,6 +589,208 @@ static void handle_upload(int cfd, const char *qs, const char *initial, size_t i
     snprintf(resp, sizeof(resp), "{\"ok\":true,\"path\":\"%s\",\"size\":%zu}", de, written);
     send_json(cfd, 200, resp);
 }
+/* ================== 影音 · 音乐（扫码推歌 / 小智点歌） ================== */
+static void music_target_dir(char *out, size_t cap) {
+    mkdir("/mnt/udisk/music", 0755);
+    if (access("/mnt/udisk/music", W_OK) == 0) {
+        snprintf(out, cap, "/mnt/udisk/music");
+        return;
+    }
+    ensure_tf_mounted();
+    mkdir("/mnt/card/Music", 0755);
+    snprintf(out, cap, "/mnt/card/Music");
+}
+
+static void handle_music_status(int cfd, AppState *st) {
+    (void)st;
+    char title[96] = "", te[320], resp[512];
+    zen_now_title(title, sizeof(title));
+    json_escape(title, te, sizeof(te));
+    snprintf(resp, sizeof(resp),
+             "{\"ok\":true,\"playing\":%d,\"count\":%d,\"title\":\"%s\"}",
+             zen_is_playing() ? 1 : 0, zen_song_count(), te);
+    send_json(cfd, 200, resp);
+}
+
+static void handle_music_list(int cfd, AppState *st) {
+    (void)st;
+    int n = zen_song_count();
+    int cap_n = n > 300 ? 300 : n;
+    size_t cap = 4096 + (size_t)cap_n * 960;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { send_json(cfd, 500, "{\"ok\":false}"); return; }
+    size_t used = 0;
+    used += (size_t)snprintf(buf + used, cap - used, "{\"ok\":true,\"count\":%d,\"items\":[", n);
+    int listed = 0;
+    for (int i = 0; i < n && listed < cap_n && used + 960 < cap; i++) {
+        char title[96];
+        if (!zen_song_at(i, title, sizeof(title), NULL, 0)) continue;
+        char te[640];
+        json_escape(title, te, sizeof(te));
+        used += (size_t)snprintf(buf + used, cap - used,
+                                "%s{\"i\":%d,\"title\":\"%s\"}", listed ? "," : "", i, te);
+        listed++;
+    }
+    snprintf(buf + used, cap - used, "]}");
+    send_json(cfd, 200, buf);
+    free(buf);
+}
+
+static void handle_music_play(int cfd, const char *body, AppState *st) {
+    char q[128] = "";
+    int idx = -1;
+    json_get_str(body, "q", q, sizeof(q));
+    json_get_int(body, "idx", &idx);
+
+    char title[96] = "";
+    char path[320] = "";
+    int ok = 0;
+    if (idx >= 0) {
+        if (zen_song_at(idx, title, sizeof(title), path, sizeof(path))) {
+            zen_play_file(path);
+            ok = 1;
+        }
+    } else if (q[0]) {
+        ok = (zen_play_query(q, title, sizeof(title)) == 1);
+    }
+
+    if (ok && st) {
+        st->back_screen = SCREEN_AV;
+        st->screen = SCREEN_AUDIO_ZEN;
+        st->need_redraw = 1;
+    }
+    char te[640], resp[768];
+    json_escape(title, te, sizeof(te));
+    snprintf(resp, sizeof(resp), "{\"ok\":%s,\"title\":\"%s\"}", ok ? "true" : "false", te);
+    send_json(cfd, ok ? 200 : 404, resp);
+}
+
+static void handle_music_control(int cfd, const char *body, AppState *st) {
+    char action[16] = "";
+    json_get_str(body, "action", action, sizeof(action));
+    int ok = zen_control(action);
+    if (ok && st) st->need_redraw = 1;
+    if (ok) send_json(cfd, 200, "{\"ok\":true}");
+    else send_json(cfd, 400, "{\"ok\":false,\"error\":\"unknown action\"}");
+}
+
+static void handle_music_push(int cfd, const char *body, AppState *st) {
+    char url[512] = "";
+    if (!json_get_str(body, "url", url, sizeof(url)) || !url[0]) {
+        send_json(cfd, 400, "{\"ok\":false,\"error\":\"缺少 url\"}");
+        return;
+    }
+    if (strncmp(url, "http://", 7) != 0) {
+        send_json(cfd, 400,
+                  "{\"ok\":false,\"error\":\"仅支持可匿名访问的 http:// 直链，https 或网盘链接请先下载再上传\"}");
+        return;
+    }
+
+    char dir[64];
+    music_target_dir(dir, sizeof(dir));
+
+    const char *base = strrchr(url, '/');
+    base = base ? base + 1 : url;
+    char raw[256];
+    snprintf(raw, sizeof(raw), "%s", base);
+    char *cut = strpbrk(raw, "?#");
+    if (cut) *cut = '\0';
+    if (!raw[0]) snprintf(raw, sizeof(raw), "push_%lu.mp3", (unsigned long)time(NULL));
+
+    size_t rl = strlen(raw);
+    if (rl < 4 || strcasecmp(raw + rl - 4, ".mp3") != 0) {
+        char fixed[256];
+        snprintf(fixed, sizeof(fixed), "%s.mp3", raw);
+        snprintf(raw, sizeof(raw), "%s", fixed);
+    }
+    char fname[256];
+    sanitize_fname(raw, fname, sizeof(fname));
+
+    char dst[512], tmp[544];
+    snprintf(dst, sizeof(dst), "%s/%s", dir, fname);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
+
+    int rc = http_download_file(url, tmp, 32u * 1024u * 1024u);
+    if (rc != 0) {
+        unlink(tmp);
+        char msg[224];
+        snprintf(msg, sizeof(msg),
+                 "{\"ok\":false,\"error\":\"下载失败(%d)：直链需可匿名访问的 http:// mp3\"}", rc);
+        send_json(cfd, 400, msg);
+        return;
+    }
+    if (rename(tmp, dst) != 0) {
+        unlink(tmp);
+        send_json(cfd, 500, "{\"ok\":false,\"error\":\"save failed\"}");
+        return;
+    }
+    sync();
+    zen_reload();
+    if (st) st->need_redraw = 1;
+
+    char de[640], resp[768];
+    json_escape(dst, de, sizeof(de));
+    snprintf(resp, sizeof(resp), "{\"ok\":true,\"path\":\"%s\"}", de);
+    send_json(cfd, 200, resp);
+}
+
+static void handle_music_page(int cfd) {
+    static const char *page =
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">"
+        "<title>影音 · 推送音乐</title>"
+        "<style>body{font-family:-apple-system,sans-serif;margin:0;padding:14px;background:#f4f8fc;color:#17324d}"
+        "h2{margin:4px 0 14px;font-size:20px}.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;"
+        "box-shadow:0 2px 8px rgba(0,0,0,.06)}b{font-size:15px}"
+        "input[type=text]{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d7e2ee;border-radius:10px;"
+        "font-size:14px;margin:8px 0}button{border:0;border-radius:10px;padding:10px 14px;margin:6px 6px 0 0;"
+        "background:#2f6fed;color:#fff;font-size:14px}button.gray{background:#e3ebf6;color:#17324d}"
+        ".row{display:flex;align-items:center;justify-content:space-between;padding:8px 2px;"
+        "border-bottom:1px solid #f0f4f9;font-size:14px}.row:last-child{border:0}"
+        ".tip{color:#7b8ea3;font-size:12px;line-height:1.6;margin-top:6px}#st{font-size:14px;color:#2f6fed}</style>"
+        "<h2>影音 · 推送音乐</h2>"
+        "<div class=card><div id=st>加载中…</div>"
+        "<button onclick=\"ctl('toggle')\">播放/暂停</button>"
+        "<button class=gray onclick=\"ctl('prev')\">上一首</button>"
+        "<button class=gray onclick=\"ctl('next')\">下一首</button>"
+        "<div class=tip>点歌后设备会切到音乐播放页；小智也能用语音点歌（见设备识别码页说明）。</div></div>"
+        "<div class=card><b>① 上传 MP3（推荐）</b><br>"
+        "<input id=f type=file accept=\"audio/*\" style=\"margin-top:10px\"><br>"
+        "<button onclick=\"up()\">上传到设备</button>"
+        "<div class=tip>上传完成后自动刷新歌单，设备端可直接播放。</div></div>"
+        "<div class=card><b>② 推送音乐直链</b><br>"
+        "<input id=u type=text placeholder=\"http://example.com/song.mp3\">"
+        "<button onclick=\"push()\">下载到设备</button>"
+        "<div class=tip>仅支持可匿名访问的 http:// mp3 直链（≤32MB）；https 或网盘分享链接请先下载再上传。</div></div>"
+        "<div class=card><b>③ 歌单</b><div id=list class=tip>加载中…</div></div>"
+        "<script>"
+        "var listEl=document.getElementById('list');"
+        "async function st(){try{var d=await (await fetch('/api/music/status')).json();"
+        "document.getElementById('st').textContent=(d.playing?'播放中 · ':'已暂停 · ')+'共 '+d.count+' 首'+"
+        "(d.title?' · '+d.title:'');}catch(e){}}"
+        "async function ctl(a){try{await fetch('/api/music/control',{method:'POST',body:JSON.stringify({action:a})});}"
+        "catch(e){}setTimeout(st,400)}"
+        "async function up(){var f=document.getElementById('f').files[0];if(!f){alert('请选择 mp3 文件');return}"
+        "var r=await fetch('/api/upload?kind=music&target=udisk&name='+encodeURIComponent(f.name),"
+        "{method:'POST',body:f});var d=await r.json();"
+        "alert(d.ok?'上传成功：'+d.path:'失败：'+(d.error||''));st();load();}"
+        "async function push(){var u=document.getElementById('u').value.trim();"
+        "if(!u){alert('请填写直链');return}var r=await fetch('/api/music/push',{method:'POST',"
+        "body:JSON.stringify({url:u})});var d=await r.json();"
+        "alert(d.ok?'已下载：'+d.path:'失败：'+(d.error||''));st();load();}"
+        "function load(){fetch('/api/music/list').then(function(r){return r.json()}).then(function(d){"
+        "listEl.innerHTML='';if(!d.items.length){listEl.textContent='暂无歌曲，先上传一首吧';return}"
+        "d.items.forEach(function(it){var row=document.createElement('div');row.className='row';"
+        "var s=document.createElement('span');s.textContent=(it.i+1)+'. '+it.title;"
+        "var b=document.createElement('button');b.className='gray';b.textContent='播放';"
+        "b.onclick=function(){playIdx(it.i)};row.appendChild(s);row.appendChild(b);listEl.appendChild(row)})})"
+        ".catch(function(){listEl.textContent='歌单加载失败'})}"
+        "async function playIdx(i){try{var r=await fetch('/api/music/play',{method:'POST',"
+        "body:JSON.stringify({idx:i})});var d=await r.json();if(!d.ok)alert('播放失败');}catch(e){}setTimeout(st,500)}"
+        "st();load();setInterval(st,4000);"
+        "</script>";
+    send_resp(cfd, 200, "text/html; charset=utf-8", page, strlen(page));
+}
+
 static void handle_notify(int cfd, const char *body, AppState *st) {
     char title[48] = "手机推送";
     char msg[160] = "";
@@ -732,12 +935,18 @@ static int handle_client(int cfd, AppState *st) {
     if (strcmp(method, "GET") == 0) {
         if (strcmp(target, "/") == 0 || strcmp(target, "/index.html") == 0 ||
             strcmp(target, "/manifest.json") == 0) serve_webapp(cfd, target);
+        else if (strcmp(target, "/music") == 0) handle_music_page(cfd);
         else if (strcmp(target, "/api/status") == 0) handle_status(cfd, st);
+        else if (strcmp(target, "/api/music/status") == 0) handle_music_status(cfd, st);
+        else if (strcmp(target, "/api/music/list") == 0) handle_music_list(cfd, st);
         else if (strcmp(target, "/api/config") == 0) handle_config_get(cfd, qs ? qs : "");
         else if (strcmp(target, "/api/files") == 0) handle_files_list(cfd, qs ? qs : "");
         else send_json(cfd, 404, "{\"ok\":false,\"error\":\"not found\"}");
     } else if (strcmp(method, "POST") == 0) {
         if (strcmp(target, "/notify") == 0 || strcmp(target, "/api/notify") == 0) handle_notify(cfd, body, st);
+        else if (strcmp(target, "/api/music/play") == 0) handle_music_play(cfd, body, st);
+        else if (strcmp(target, "/api/music/control") == 0) handle_music_control(cfd, body, st);
+        else if (strcmp(target, "/api/music/push") == 0) handle_music_push(cfd, body, st);
         else if (strcmp(target, "/api/control") == 0) deferred = handle_control(cfd, body, st);
         else if (strcmp(target, "/api/action") == 0) deferred = handle_action(cfd, body, st);
         else if (strcmp(target, "/api/config") == 0) handle_config_post(cfd, qs ? qs : "", body, blen, st);
@@ -790,5 +999,82 @@ void web_ctrl_tick(AppState *st) {
         else if (deferred == 2) { app_system_reboot(st); break; }
         else if (deferred == 3) { app_system_poweroff(st); break; }
         else if (deferred == 4) { app_enter_standby(st); break; }
+    }
+}
+
+/* ================== 小智 / 外部脚本 → UI 命令通道 ==================
+ * 写 /tmp/zb_ui_cmd.json（建议先写 .tmp 再 rename），main 循环每 300ms 消费一次并删除：
+ *   {"cmd":"music_play","q":"小星星"}       按歌名模糊点播（会话中会等对话结束再播）
+ *   {"cmd":"music_control","q":"pause"}     play/pause/toggle/next/prev/stop
+ *   {"cmd":"music_tab","tab":1}             打开音乐并定位到 tab（0=播放 1=歌单 2=白噪音）
+ *   {"cmd":"screen","to":"music|files|home"} 切屏
+ */
+#define ZB_CMD_FILE "/tmp/zb_ui_cmd.json"
+
+void zb_cmd_tick(AppState *st) {
+    static uint64_t last_poll = 0;
+    static char pend_q[128] = "";
+    if (!st) return;
+    if (last_poll && st->now_ms > last_poll && st->now_ms - last_poll < 300) return;
+    last_poll = st->now_ms;
+
+    /* 语音会话进行中先不抢音频，等这轮对话说完再开始播放 */
+    if (pend_q[0] && !voice_hud_is_session_busy()) {
+        char title[96];
+        if (zen_play_query(pend_q, title, sizeof(title)) == 1) {
+            st->back_screen = SCREEN_AV;
+            st->screen = SCREEN_AUDIO_ZEN;
+            st->need_redraw = 1;
+        }
+        pend_q[0] = '\0';
+    }
+
+    FILE *f = fopen(ZB_CMD_FILE, "r");
+    if (!f) return;
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = '\0';
+    fclose(f);
+    unlink(ZB_CMD_FILE); /* 先删，避免同一条命令被重复执行 */
+
+    char cmd[32] = "", q[128] = "", to[32] = "";
+    int tab = -1;
+    json_get_str(buf, "cmd", cmd, sizeof(cmd));
+    json_get_str(buf, "q", q, sizeof(q));
+    json_get_str(buf, "to", to, sizeof(to));
+    json_get_int(buf, "tab", &tab);
+
+    if (strcmp(cmd, "music_play") == 0 && q[0]) {
+        if (voice_hud_is_session_busy()) {
+            snprintf(pend_q, sizeof(pend_q), "%s", q);
+        } else {
+            char title[96];
+            if (zen_play_query(q, title, sizeof(title)) == 1) {
+                st->back_screen = SCREEN_AV;
+                st->screen = SCREEN_AUDIO_ZEN;
+                st->need_redraw = 1;
+            }
+        }
+    } else if (strcmp(cmd, "music_tab") == 0) {
+        zen_open(tab >= 0 ? tab : 1);
+        st->back_screen = SCREEN_AV;
+        st->screen = SCREEN_AUDIO_ZEN;
+        st->need_redraw = 1;
+    } else if (strcmp(cmd, "music_control") == 0) {
+        if (zen_control(q)) st->need_redraw = 1;
+    } else if (strcmp(cmd, "screen") == 0) {
+        if (strcmp(to, "music") == 0) {
+            zen_open(1);
+            st->back_screen = SCREEN_AV;
+            st->screen = SCREEN_AUDIO_ZEN;
+        } else if (strcmp(to, "files") == 0 || strcmp(to, "card") == 0) {
+            files_open_tf(st);
+            st->back_screen = SCREEN_AV;
+            st->screen = SCREEN_FILES;
+        } else if (strcmp(to, "home") == 0) {
+            st->screen = SCREEN_HOME;
+            st->back_screen = SCREEN_HOME;
+        }
+        st->need_redraw = 1;
     }
 }

@@ -1,6 +1,11 @@
+/* strcasestr：musl 需要 _GNU_SOURCE 才会声明 */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "apps.h"
 #include "minimp3.h"
 #include "net_http.h"
+#include "qr_mini.h"
 #include "voice_hud.h"
 
 #include <dirent.h>
@@ -41,6 +46,9 @@ typedef struct {
 
 /* Tabs: 0=Music Player, 1=Song Playlist, 2=White Noise */
 static int g_tab = 0;
+
+/* 扫码推歌浮层：1=显示手机扫码上传页的二维码 */
+static int g_show_qr = 0;
 
 /* White noise state */
 static int g_noise_idx = 0;
@@ -1027,6 +1035,103 @@ void zen_play_file(const char *path) {
     zen_start(1, 0);
 }
 
+/* ================== 影音入口 / 语音点歌 / 手机端接口 ================== */
+int zen_song_count(void) {
+    pthread_mutex_lock(&g_zlock);
+    int n = g_song_count;
+    pthread_mutex_unlock(&g_zlock);
+    return n;
+}
+
+int zen_now_title(char *out, size_t cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = '\0';
+    pthread_mutex_lock(&g_zlock);
+    if (g_song_count > 0 && g_song_idx >= 0 && g_song_idx < g_song_count) {
+        snprintf(out, cap, "%s", g_songs[g_song_idx].title);
+    }
+    pthread_mutex_unlock(&g_zlock);
+    return out[0] ? 1 : 0;
+}
+
+int zen_song_at(int idx, char *title, size_t cap, char *path, size_t pcap) {
+    if (title && cap) title[0] = '\0';
+    if (path && pcap) path[0] = '\0';
+    int ok = 0;
+    pthread_mutex_lock(&g_zlock);
+    if (idx >= 0 && idx < g_song_count) {
+        if (title && cap) snprintf(title, cap, "%s", g_songs[idx].title);
+        if (path && pcap) snprintf(path, pcap, "%s", g_songs[idx].path);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&g_zlock);
+    return ok;
+}
+
+void zen_open(int tab) {
+    if (zen_song_count() == 0) scan_songs();
+    if (tab < 0 || tab > 2) tab = 0;
+    g_tab = tab;
+    g_scroll_y = 0;
+    g_fs = 0;
+    g_show_qr = 0;
+    g_last_touch_ms = 0;
+}
+
+/* 小智 / 手机端「点歌」：按歌名（或文件名）模糊匹配，命中即播放 */
+int zen_play_query(const char *q, char *title_out, size_t cap) {
+    if (title_out && cap) title_out[0] = '\0';
+    if (!q || !q[0]) return -1;
+    scan_songs();
+    int hit = -1;
+    char hit_path[320] = "";
+    pthread_mutex_lock(&g_zlock);
+    for (int i = 0; i < g_song_count; i++) {
+        if (strcasestr(g_songs[i].title, q) || strcasestr(g_songs[i].path, q)) {
+            hit = i;
+            snprintf(hit_path, sizeof(hit_path), "%s", g_songs[i].path);
+            if (title_out && cap) snprintf(title_out, cap, "%s", g_songs[i].title);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_zlock);
+    if (hit < 0) return 0;
+    zen_play_file(hit_path);
+    return 1;
+}
+
+/* 语音/网页控制：play / pause / toggle / stop / next / prev */
+int zen_control(const char *action) {
+    if (!action || !action[0]) return 0;
+    if (strcasecmp(action, "play") == 0) {
+        if (zen_song_count() == 0) scan_songs();
+        g_tab = 0;
+        zen_start(1, 0);
+        return 1;
+    }
+    if (strcasecmp(action, "pause") == 0 || strcasecmp(action, "stop") == 0) {
+        zen_stop_all();
+        return 1;
+    }
+    if (strcasecmp(action, "toggle") == 0) {
+        if (g_zen_playing && g_play_worker_mode == 1) zen_stop_all();
+        else { g_tab = 0; zen_start(1, 0); }
+        return 1;
+    }
+    if (strcasecmp(action, "next") == 0 || strcasecmp(action, "prev") == 0) {
+        int step = (action[0] == 'n') ? 1 : -1;
+        pthread_mutex_lock(&g_zlock);
+        if (g_song_count > 0) {
+            g_song_idx = (g_song_idx + step + g_song_count) % g_song_count;
+        }
+        pthread_mutex_unlock(&g_zlock);
+        g_tab = 0;
+        zen_start(1, 0);
+        return 1;
+    }
+    return 0;
+}
+
 /* ================== Playlist Scroll Helpers ================== */
 static int list_max_scroll(int view_h) {
     int total = g_song_count * LIST_ROW_STEP;
@@ -1049,6 +1154,15 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
         /* First touch after entering ambient mode only brings the UI back */
         g_fs = 0;
         st->need_redraw = 1;
+        return;
+    }
+
+    if (g_show_qr) {
+        /* 扫码浮层：点屏幕任意处关闭 */
+        if (ev->type == TOUCH_TAP) {
+            g_show_qr = 0;
+            st->need_redraw = 1;
+        }
         return;
     }
 
@@ -1192,7 +1306,14 @@ void zen_handle_event(AppState *st, const TouchEvent *ev) {
         }
         st->need_redraw = 1;
     } else if (g_tab == 1) {
-        if (rect_contains(b_vis_top, ev->x, ev->y)) {
+        Rect b_qr_top = {w - 20 - 88 - 88 - 8, y, 88, 46};
+        Rect b_ref_top = {w - 20 - 88, y, 88, 46};
+        if (rect_contains(b_qr_top, ev->x, ev->y)) {
+            g_show_qr = 1;
+            st->need_redraw = 1;
+            return;
+        }
+        if (rect_contains(b_ref_top, ev->x, ev->y)) {
             if (g_zen_playing && g_play_worker_mode == 1) zen_stop_all();
             scan_songs();
             g_scroll_y = 0;
@@ -1605,6 +1726,50 @@ static void zen_render_fullscreen(AppState *st) {
     }
 }
 
+/* 扫码推歌浮层：二维码指向手机端 /music 推送页 */
+static void zen_render_qr_overlay(AppState *st) {
+    int w = gfx_width(), h = gfx_height();
+    char url[64];
+    const char *ip = (st && st->ip_addr[0]) ? st->ip_addr : "192.168.1.1";
+    snprintf(url, sizeof(url), "http://%s:9002/music", ip);
+
+    gfx_fill_rect_alpha(0, 0, w, h, rgb565(0, 0, 0), 150);
+
+    Rect card = {w / 2 - 170, 40, 340, 400};
+    gfx_fill_round_rect(card.x, card.y + 5, card.w, card.h, 22, rgb565(210, 216, 228));
+    gfx_fill_round_rect(card.x, card.y, card.w, card.h, 22, rgb565(255, 255, 255));
+    gfx_draw_text_centered((Rect){card.x, card.y + 16, card.w, 34}, "扫码推歌", 26, UI->ink);
+    gfx_draw_text_centered((Rect){card.x, card.y + 54, card.w, 24},
+                           "手机扫码 · 上传音乐 / 推送直链", 15, UI->muted);
+
+    QrMini qr;
+    Rect qbox = {card.x + 42, card.y + 88, 256, 256};
+    gfx_fill_round_rect(qbox.x, qbox.y, qbox.w, qbox.h, 14, rgb565(255, 255, 255));
+    gfx_stroke_round_rect(qbox.x, qbox.y, qbox.w, qbox.h, 14, 2, UI->hairline);
+    if (qr_mini_encode(url, &qr) == 0) {
+        int quiet = 4;
+        int total = qr.size + quiet * 2;
+        int cell = 240 / total;
+        if (cell < 4) cell = 4;
+        int draw_sz = cell * total;
+        int ox = qbox.x + (qbox.w - draw_sz) / 2;
+        int oy = qbox.y + (qbox.h - draw_sz) / 2;
+        gfx_fill_rect(ox, oy, draw_sz, draw_sz, rgb565(255, 255, 255));
+        for (int y = 0; y < qr.size; y++) {
+            for (int x = 0; x < qr.size; x++) {
+                if (qr_mini_get(&qr, x, y)) {
+                    gfx_fill_rect(ox + (x + quiet) * cell, oy + (y + quiet) * cell, cell, cell, rgb565(0, 0, 0));
+                }
+            }
+        }
+    } else {
+        gfx_draw_text_centered(qbox, "二维码生成失败", 16, UI->muted);
+    }
+
+    gfx_draw_text_centered((Rect){card.x, card.y + 350, card.w, 24}, url, 15, UI->accent);
+    gfx_draw_text_centered((Rect){card.x, card.y + 376, card.w, 20}, "点屏幕任意处关闭", 13, UI->muted);
+}
+
 void zen_render(AppState *st) {
     if (g_fs) {
         zen_render_fullscreen(st);
@@ -1728,10 +1893,10 @@ void zen_render(AppState *st) {
             bx += widths[i] + 8;
         }
     } else if (g_tab == 1) {
-        char ref_lbl[32];
-        snprintf(ref_lbl, sizeof(ref_lbl), "刷新 (%d首)", g_song_count);
-        Rect b_ref_top = {w - 20 - 180, y, 180, 46};
-        ui_btn(b_ref_top, ref_lbl, UI_BTN_GHOST, 0, 16);
+        Rect b_qr_top = {w - 20 - 88 - 88 - 8, y, 88, 46};
+        Rect b_ref_top = {w - 20 - 88, y, 88, 46};
+        ui_btn(b_qr_top, "扫码推歌", UI_BTN_PRIMARY, 0, 15);
+        ui_btn(b_ref_top, "刷新", UI_BTN_GHOST, 0, 16);
 
         Rect list_box = {20, y + 58, w - 40, h - (y + 58) - 16};
         int view_y = list_box.y + 8;
@@ -1813,11 +1978,14 @@ void zen_render(AppState *st) {
         gfx_fill_round_rect(b_go.x, b_go.y, b_go.w, b_go.h, 14, wn_on ? COL_ROSE : COL_EMERALD);
         gfx_draw_text_centered(b_go, wn_on ? "停止播放" : "开始助眠", 22, rgb565(255, 255, 255));
     }
+
+    if (g_show_qr) zen_render_qr_overlay(st);
 }
 
 #ifdef ZB_PREVIEW
 /* 仅桌面预览使用：伪造播放状态，便于在没有音频设备时检查全屏画面 */
 void zb_preview_zen_tab(int tab) { g_tab = tab; }
+void zb_preview_zen_qr(int on) { g_show_qr = on ? 1 : 0; }
 void zb_preview_zen_state(int playing, int vis_mode, int fs) {
     g_zen_playing = playing;
     g_vis_mode = vis_mode;
