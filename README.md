@@ -19,7 +19,7 @@
 ### 2. 影音中心：音乐源（热门 / 发现 / 推荐）+ TF 储存卡
 > 首页 6 大入口之一是「影音 · 音乐 · 储存卡」：
 > - **音乐**卡进入播放器，三个页签 **热门 / 发现 / 推荐** 的内容都从「音乐源」读取：热门=热歌榜、发现=本地歌单与搜索、推荐=飙升榜（右上「助眠」进入白噪音面板）。列表底部是迷你播放条（上一首 / 播放暂停 / 下一首 / 音量 / 动效），点歌名区进全屏歌词可视化。
-> - **音乐源**（右上「音乐源」出二维码）：手机扫码打开 `http://<设备IP>:9002/music`，填 **桥地址** + **LX 音源脚本链接**（如 `https://lx-ms.pages.dev/src/allinone/latest.js`），设备把音源交给电脑/NAS 上的 `tools/music_hub.mjs` 执行取链，再把音频流回传设备缓冲播放；小智也能语音点歌。
+> - **音乐源**（右上「音乐源」出二维码）：手机扫码打开 `http://<设备IP>:9002/music`，填 **桥地址** + **LX 音源脚本链接**（如 `https://lx-ms.paXXXXXX`），设备把音源交给电脑/NAS 上的 `tools/music_hub.mjs` 执行取链，再把音频流回传设备缓冲播放；小智也能语音点歌。
 > - **储存卡**卡直接打开 TF 卡文件管理（浏览 / 打开 / 删除，音乐、绘本、图片、视频同一入口）。
 > - 原宠物养成模块（喂食 / 洗澡 / 装扮 / 等级 / 悬浮宠物）已整体移除。
 
@@ -79,16 +79,16 @@
 - **手机扫码学习工作台**：内置纯 C 标准 ISO/IEC 18004 二维码生成器（`qr_mini.c`），「设置 → 手机直连」直接扫码打开 `http://<设备IP>:9002` 专属「智伴宝宝学习工作台」（零外链纯局域网秒开，支持查看今日/累计学习打卡、切换男/女宝皮肤、设置防沉迷上限、重置今日局数及给宝宝上传 MP3 儿歌）。
 
 ### 4. 影音 · 音乐源（热门 / 发现 / 推荐）与小智语音点歌
-- **为什么需要桥**：LX 音源是 JS 脚本（例如 `https://lx-ms.pages.dev/src/allinone/latest.js`），音箱是纯 C 程序跑不了 JS，所以由电脑/NAS 上的 `zhiban-ui/tools/music_hub.mjs` 执行音源取链、抓榜单、把音频流转回设备。设备只做三件事：拿列表、下载、本地播放。
+- **为什么需要桥**：LX 音源是 JS 脚本（例如 `https://lx-ms.paXXXXXX`），音箱是纯 C 程序跑不了 JS，所以由电脑/NAS 上的 `zhiban-ui/tools/music_hub.mjs` 执行音源取链、抓榜单、把音频流转回设备。设备只做三件事：拿列表、下载、本地播放。
 
   ```bash
   # 电脑/NAS 上（Node 18+），可选先指定音源
   node zhiban-ui/tools/music_hub.mjs --port 8766
   # 或带音源启动：
-  node zhiban-ui/tools/music_hub.mjs --port 8766 --source https://lx-ms.pages.dev/src/allinone/latest.js
+  node zhiban-ui/tools/music_hub.mjs --port 8766 --source https://lx-ms.paXXXXXX
   ```
 
-  > 若桥自己抓不到脚本（Node 的 `fetch` 在部分网络环境对 `lx-ms.pages.dev` 会 `fetch failed` 或挂起），用系统下载器一键投喂：
+  > 若桥自己抓不到脚本（Node 的 `fetch` 在部分网络环境对 `lx-ms.paXXXXXX` 会 `fetch failed` 或挂起），用系统下载器一键投喂：
   > ```powershell
   > pwsh zhiban-ui/tools/fetch_source.ps1 -Device http://<设备IP>:9002 -Out tools/music_source.js
   > ```
